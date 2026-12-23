@@ -44,7 +44,7 @@ const sign = (fields, token) => {
 test('Подпись мессенджера: верная проходит, поддельная и старая нет', () => {
   const now = new Date('2026-12-24T09:00:00Z');
   const fields = { auth_date: String(now / 1000 - 60), user: JSON.stringify({ id: 7, first_name: 'Аня' }), start_param: 'x' };
-  assert.deepEqual(verifyInitData(sign(fields, 'A'), 'A', now), { id: '7', name: 'Аня', canWrite: false });
+  assert.deepEqual(verifyInitData(sign(fields, 'A'), 'A', now), { id: '7', name: 'Аня', username: undefined, canWrite: false });
   assert.equal(verifyInitData(sign(fields, 'B'), 'A', now), null);
   assert.equal(verifyInitData(sign(fields, 'A').replace('x', 'y'), 'A', now), null);
   assert.equal(verifyInitData(sign({ ...fields, auth_date: '1700000000' }, 'A'), 'A', now), null);

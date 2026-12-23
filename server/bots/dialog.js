@@ -22,7 +22,7 @@ export function createDialog({ core, auth, log = console }) {
         buttons: [{ text: `Да, код ${r.code}`, action: `in.yes:${token}` }, { text: 'Это не я', action: `in.no:${token}` }],
       };
     }
-    await tx(pool, (c) => auth.userByAccount(c, messenger, from.id, from.name, from.chat));
+    await tx(pool, (c) => auth.userByAccount(c, messenger, from.id, from.name, from.chat, from.username));
     const shared = /^m(\d{1,15})$/.exec(payload || '');
     if (shared) {
       const { rows: [m] } = await pool.query(`SELECT user_id, first_name, last_name FROM masters WHERE user_id = $1 AND status = 'published'`, [shared[1]]);
@@ -38,7 +38,7 @@ export function createDialog({ core, auth, log = console }) {
 
   /** Обычное сообщение: бот не умеет вести переписку, но не должен молчать. */
   async function hello(messenger, from) {
-    await tx(pool, (c) => auth.userByAccount(c, messenger, from.id, from.name, from.chat));
+    await tx(pool, (c) => auth.userByAccount(c, messenger, from.id, from.name, from.chat, from.username));
     return {
       text: 'Я отвечаю только кнопками, а сообщения здесь никто не читает. Записаться, перенести или отменить визит можно в приложении. Вопрос или жалобу отправьте через «Написать нам».',
       buttons: [site('Выбрать мастера'), site('Мои записи', '/bookings'), site('Написать нам', '/feedback')],
@@ -78,7 +78,7 @@ export function createDialog({ core, auth, log = console }) {
       if (name === 'in.yes' || name === 'in.no') {
         return { text: await auth.confirmLogin(arg, messenger, from.id, from.name, from.chat, name === 'in.yes') };
       }
-      const userId = await tx(pool, (c) => auth.userByAccount(c, messenger, from.id, from.name, from.chat));
+      const userId = await tx(pool, (c) => auth.userByAccount(c, messenger, from.id, from.name, from.chat, from.username));
       return await act(userId, name, arg);
     } catch (e) {
       if (e instanceof UserError) return { text: `${e.message}.` };

@@ -11,7 +11,7 @@ export const config = {
   trustProxy: env.TRUST_PROXY === '1',
   // Вход без мессенджера. Только для разработки: пускает под любым именем.
   devLogin: env.DEV_LOGIN === '1',
-  admins: list(env.ADMINS), // telegram:123,max:456
+  admins: list(env.ADMINS), // telegram:123,max:456 или telegram:@имя, если администратора ещё нет
   webhookSecret: env.WEBHOOK_SECRET || '',
   telegram: {
     token: env.TELEGRAM_BOT_TOKEN || '',

@@ -9,7 +9,7 @@ import { booking, iso, makeClient, makeMaster, messages, reset, setup, waits } f
 const D = '2026-12-24'; const E = '2026-12-25'; // сейчас 24-е, 12:00
 const TOKEN = '1:T';
 const config = {
-  admins: ['telegram:900'], timezone: 'Europe/Moscow', city: 'Москва', publicUrl: 'https://u.example', devLogin: true, photosInDb: true, s3: {},
+  admins: ['telegram:900', 'telegram:@Boss_Name'], timezone: 'Europe/Moscow', city: 'Москва', publicUrl: 'https://u.example', devLogin: true, photosInDb: true, s3: {},
   telegram: { token: TOKEN, username: 'u_bot' }, max: {},
 };
 let t; let app; let dialog; let account; const removed = [];
@@ -255,4 +255,14 @@ test('Обращение приходит администратору, отве
   assert.match((await messages(t, anya))[0].text, /Разобрались/);
   await account.remove(anya);
   assert.equal((await messages(t, boss)).length, 0);
+});
+
+test('Администратор по юзернейму: назначается один раз, новый владелец имени прав не получает', async () => {
+  const hi = (id, username) => dialog.start('telegram', { id, name: 'Имя', chat: id, username });
+  const admins = async () => (await t.pool.query('SELECT a.external_id FROM users u JOIN messenger_accounts a ON a.user_id = u.id WHERE is_admin')).rows.map((r) => r.external_id);
+  await hi(701, 'boss_name2'); await hi(702);
+  assert.deepEqual(await admins(), []);
+  await hi(703, 'boss_NAME'); await hi(703, 'boss_name'); await hi(704, 'boss_name');
+  assert.deepEqual(await admins(), ['703']);
+  assert.equal((await t.pool.query(`SELECT 1 FROM messages WHERE kind = 'admin'`)).rowCount, 1);
 });

@@ -26,15 +26,15 @@ export function verifyInitData(initData, botToken, now = new Date(), maxAge = DA
   if (!(now - ts < maxAge)) return null;
   try {
     const user = JSON.parse(params.get('user'));
-    return user?.id ? { id: String(user.id), name: [user.first_name, user.last_name].filter(Boolean).join(' '), canWrite: user.allows_write_to_pm === true } : null;
+    return user?.id ? { id: String(user.id), name: [user.first_name, user.last_name].filter(Boolean).join(' '), username: user.username, canWrite: user.allows_write_to_pm === true } : null;
   } catch {
     return null;
   }
 }
 
-export function createAuth({ pool, clock, config }) {
+export function createAuth({ pool, clock, config, notify = async () => {} }) {
   /** Находит человека по аккаунту мессенджера или создаёт нового. */
-  async function userByAccount(c, messenger, externalId, name, chat) {
+  async function userByAccount(c, messenger, externalId, name, chat, username) {
     const id = String(externalId);
     await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${messenger}:${id}`]);
     let { rows: [acc] } = await c.query('SELECT * FROM messenger_accounts WHERE messenger = $1 AND external_id = $2', [messenger, id]);
@@ -47,7 +47,17 @@ export function createAuth({ pool, clock, config }) {
     if (chat) {
       await c.query('UPDATE messenger_accounts SET chat_id = $2, messages_enabled = true WHERE id = $1', [acc.id, String(chat)]);
     }
-    if (config.admins.includes(`${messenger}:${id}`)) await c.query('UPDATE users SET is_admin = true WHERE id = $1', [acc.user_id]);
+    // Юзернейм может перейти к другому человеку, поэтому он действует один раз: пока администратора нет. Дальше права держатся за аккаунтом.
+    const byName = messenger === 'telegram' && username && config.admins.some((a) => a.toLowerCase() === `telegram:@${username.toLowerCase()}`);
+    if (byName || config.admins.includes(`${messenger}:${id}`)) {
+      const { rowCount } = await c.query(
+        'UPDATE users SET is_admin = true WHERE id = $1 AND NOT is_admin AND ($2 OR NOT EXISTS (SELECT 1 FROM users WHERE is_admin))',
+        [acc.user_id, config.admins.includes(`${messenger}:${id}`)]);
+      if (rowCount) {
+        await notify(c, acc.user_id, 'admin', 'Вы администратор «Успела». Сюда будут приходить обращения из раздела «Связь». Ответить на них можно в «Управлении».',
+          { buttons: [{ text: 'Открыть управление', path: '/admin' }] });
+      }
+    }
     return acc.user_id;
   }
 
@@ -62,7 +72,7 @@ export function createAuth({ pool, clock, config }) {
     if (!who) fail('Не удалось подтвердить вход. Закройте страницу и откройте её из бота ещё раз', 401);
     return tx(pool, async (c) => openSession(c, await userByAccount(c, messenger, who.id, who.name,
       // В Telegram номер личного чата равен номеру человека, поэтому можно писать и без «Старт», если он разрешил.
-      messenger === 'telegram' && who.canWrite ? who.id : null)));
+      messenger === 'telegram' && who.canWrite ? who.id : null, who.username)));
   };
 
   const loginDev = (name) => tx(pool, async (c) => {

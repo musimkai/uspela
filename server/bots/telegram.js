@@ -27,7 +27,7 @@ export function createTelegram({ token, apiUrl, publicUrl, secret: rawSecret }) 
     return rows.length ? { reply_markup: { inline_keyboard: rows } } : {};
   };
   const from = (ctx) => ({
-    id: ctx.from.id, name: [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(' '), chat: ctx.chat.id,
+    id: ctx.from.id, username: ctx.from.username, name: [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(' '), chat: ctx.chat.id,
   });
 
   function listen(dialog, log) {
