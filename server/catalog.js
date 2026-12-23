@@ -1,7 +1,7 @@
 import { fail } from './errors.js';
 import { DAY, addDays, dateOf, dayBounds, isDate } from './time.js';
-import { dayStates, freeRanges, loadRanges, merge, startsIn, subtract } from './slots.js';
-import { pickServices } from './common.js';
+import { dayStates, loadFreed, loadRanges, merge, openStarts, startsFor, subtract } from './slots.js';
+import { isBlocked, pickServices } from './common.js';
 
 const PLACES = ['salon', 'home', 'visit'];
 const group = (rows, key) => rows.reduce((m, r) => m.set(r[key], [...(m.get(r[key]) || []), r]), new Map());
@@ -11,7 +11,7 @@ export function createCatalog({ pool, clock, storage }) {
 
   const card = (m) => ({
     id: m.user_id, firstName: m.first_name, lastName: m.last_name, about: m.about, placeType: m.place_type, salon: m.salon,
-    city: m.city, address: m.address, channel: m.channel, timezone: m.timezone,
+    city: m.city, address: m.address, channel: m.channel, timezone: m.timezone, leadMinutes: m.lead_minutes,
     rating: m.rating && Number(m.rating), reviewsCount: m.reviews_count,
   });
 
@@ -58,7 +58,7 @@ export function createCatalog({ pool, clock, storage }) {
   }
 
   const reviewsOf = async (masterId, limit = 50) => (await pool.query(
-    `SELECT b.id, r.rating, r.text, r.created_at, split_part(u.name, ' ', 1) AS author, b.master_id,
+    `SELECT b.id, r.rating, r.text, r.created_at, CASE WHEN u.deleted_at IS NULL THEN split_part(u.name, ' ', 1) ELSE u.name END AS author, b.master_id,
        m.first_name || ' ' || m.last_name AS master,
        (SELECT string_agg(name, ', ' ORDER BY service_id) FROM booking_services WHERE booking_id = b.id) AS services
      FROM reviews r JOIN bookings b ON b.id = r.booking_id JOIN users u ON u.id = b.client_id JOIN masters m ON m.user_id = b.master_id
@@ -68,7 +68,11 @@ export function createCatalog({ pool, clock, storage }) {
   async function master(id, viewer) {
     const m = await findMaster(id, viewer);
     const [full] = await withDetails([m]);
-    return { ...full, status: m.status, today: dateOf(clock(), m.timezone), reviews: await reviewsOf(m.user_id) };
+    const mine = viewer && viewer.id !== m.user_id;
+    // Адрес прошлого выезда подставляем, чтобы не вводить его снова.
+    const { rows: [last] } = mine && m.place_type === 'visit' ? await pool.query(
+      `SELECT client_address FROM bookings WHERE client_id = $1 AND master_id = $2 AND client_address <> '' ORDER BY id DESC LIMIT 1`, [viewer.id, m.user_id]) : { rows: [] };
+    return { ...full, blocked: Boolean(mine) && await isBlocked(pool, m.user_id, viewer.id), lastAddress: last?.client_address || '', status: m.status, today: dateOf(clock(), m.timezone), reviews: await reviewsOf(m.user_id) };
   }
 
   /** При переносе собственная запись не мешает выбрать соседнее время. */
@@ -87,15 +91,16 @@ export function createCatalog({ pool, clock, storage }) {
     const to = isDate(query.to) && query.to < addDays(from, 62) ? query.to : addDays(from, 31);
     const ranges = await loadRanges(pool, [m.user_id], dayBounds(from, m.timezone)[0], dayBounds(to, m.timezone)[1],
       [await ownBooking(viewer?.id, query.booking)]);
-    return dayStates(ranges, services.minutes, clock(), m.timezone);
+    ranges.freed = await loadFreed(pool, [m.user_id], clock());
+    return dayStates(ranges, services.minutes, clock(), m.lead_minutes, m.timezone);
   }
 
   async function slots(id, query, viewer) {
     const m = await findMaster(id, viewer);
     if (!isDate(query.date)) fail('Выберите дату');
     const services = await pickServices(pool, m.user_id, parseIds(query.services));
-    const free = await freeRanges(pool, m.user_id, ...dayBounds(query.date, m.timezone), [await ownBooking(viewer?.id, query.booking)]);
-    return { minutes: services.minutes, total: services.total, starts: startsIn(free, services.minutes, clock()) };
+    const starts = await startsFor(pool, m, dayBounds(query.date, m.timezone), services.minutes, clock(), [await ownBooking(viewer?.id, query.booking)]);
+    return { minutes: services.minutes, total: services.total, starts };
   }
 
   /** Свободные окошки всех мастеров на две недели, сгруппированные по дням. */
@@ -105,12 +110,13 @@ export function createCatalog({ pool, clock, storage }) {
     const { windows, busy } = await loadRanges(pool, list.map((m) => m.id), now, new Date(+now + 14 * DAY));
     const w = group(windows, 'master');
     const b = group(busy, 'master');
+    const freed = group(await loadFreed(pool, list.map((m) => m.id), now), 'master');
     const result = {};
     for (const m of list) {
       const services = m.services.filter((s) => !Number(category) || s.categoryId === Number(category));
       if (!services.length) continue;
       const shortest = services.reduce((a, s) => (s.minutes < a.minutes ? s : a));
-      const starts = startsIn(subtract(merge(w.get(m.id) || []), b.get(m.id) || []), shortest.minutes, now);
+      const starts = openStarts(subtract(merge(w.get(m.id) || []), b.get(m.id) || []), shortest.minutes, now, m.leadMinutes, freed.get(m.id));
       for (const [date, times] of group(starts.map((s) => ({ date: dateOf(s, m.timezone), s })), 'date')) {
         const { photos, about, services: _, ...brief } = m;
         (result[date] ??= []).push({ master: { ...brief, photo: photos[0]?.small }, service: shortest, starts: times.map((t) => t.s) });

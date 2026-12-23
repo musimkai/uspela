@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { addDays, api, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, waitText, weekday } from './lib.js';
+import { addDays, api, copy, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, waitText, weekday } from './lib.js';
 import { Sign } from './art.jsx';
 import { Button, Calendar, Choice, Empty, Field, Link, Sheet, State, Title, useApp } from './ui.jsx';
 
@@ -52,7 +52,7 @@ function ServiceSheet({ service, onClose, onSaved }) {
       <Field label="Вид"><select value={f.categoryId} onChange={on('categoryId')}>{config.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
       <Field label="Название"><input value={f.name} onChange={on('name')} placeholder="Маникюр с покрытием" maxLength="80" /></Field>
       <Field label="Цена, ₽"><input inputMode="numeric" value={f.price} onChange={(e) => set({ ...f, price: e.target.value.replace(/\D/g, '') })} /></Field>
-      <Field label="Сколько длится" hint="Вместе с перерывом после клиентки"><select value={f.minutes} onChange={on('minutes')}>{options.map((n) => <option key={n} value={n}>{duration(n)}</option>)}</select></Field>
+      <Field label="Сколько длится" hint="Только сама работа. Перерыв между визитами задаётся в «Окошках»"><select value={f.minutes} onChange={on('minutes')}>{options.map((n) => <option key={n} value={n}>{duration(n)}</option>)}</select></Field>
       <Button disabled={!f.name.trim() || f.price === ''} onClick={save}>Сохранить услугу</Button>
       {service.id && <Button kind="danger" onClick={async () => onSaved(await api(`/master/services/${service.id}`, { method: 'DELETE' }))}>Убрать из прайса</Button>}
     </Sheet>
@@ -164,6 +164,31 @@ function WindowsEditor({ m, onSaved }) {
   );
 }
 
+const LEADS = [[0, 'Без ограничения'], [30, 'За 30 минут'], [60, 'За 1 час'], [120, 'За 2 часа'], [180, 'За 3 часа'], [360, 'За 6 часов'], [720, 'За 12 часов'], [1440, 'За сутки']];
+const BREAKS = [[0, 'Без перерыва'], ...[10, 15, 20, 30, 45, 60, 90, 120].map((n) => [n, duration(n)])];
+/** Срок записи и перерыв. Сохраняются сразу после выбора. */
+function RulesEditor({ m, onSaved }) {
+  const { toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const save = async (patch) => {
+    setBusy(true);
+    try {
+      onSaved(await api('/master/rules', { method: 'PUT', body: { leadMinutes: m.leadMinutes, breakMinutes: m.breakMinutes, ...patch } }));
+      toast('Сохранено');
+    } catch (e) { toast(e.message, 'bad'); }
+    setBusy(false);
+  };
+  const pick = (k, list) => <select value={m[k]} disabled={busy} onChange={(e) => save({ [k]: Number(e.target.value) })}>{list.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>;
+  return (
+    <>
+      <h2>Правила записи</h2>
+      <Field label="Когда закрывать запись" hint="Если кто-то отменит визит позже, это время всё равно отдадим: вы на него рассчитывали">{pick('leadMinutes', LEADS)}</Field>
+      <Field label="Перерыв между визитами" hint={m.placeType === 'visit' ? 'Заложите дорогу. Сделанные записи не сдвинутся' : 'На уборку и отдых. Сделанные записи не сдвинутся'}>{pick('breakMinutes', BREAKS)}</Field>
+      <p className="muted">Записи, которые вы вносите сами, эти правила не ограничивают.</p>
+    </>
+  );
+}
+
 // ---------- анкета ----------
 const STEPS = [['profile', 'Знакомство'], ['place', 'Место'], ['services', 'Прайс и работы'], ['windows', 'Окошки на месяц']];
 export function Setup() {
@@ -210,13 +235,14 @@ const hhmmOf = (n) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n
 /** Час всегда одной высоты: двухчасовой визит вдвое выше часового. Пустое время длиннее двух часов сжимаем, чтобы не листать. */
 const tall = (minutes) => Math.max(46, Math.min(minutes, 300) * 1.1);
 /** Записи дня вместе со свободными промежутками между ними. */
-function ribbon(visits, windows, tz, isToday) {
+function ribbon(visits, windows, tz, isToday, pause) {
   const now = isToday ? minutesOf(time(new Date(), tz)) : 0;
   const taken = visits.map((b) => { const from = minutesOf(time(b.starts_at, tz)); return [from, from + (Date.parse(b.ends_at) - Date.parse(b.starts_at)) / 6e4]; });
   const gaps = [];
   for (const [a, b] of windows || []) {
     let from = Math.max(minutesOf(a), now);
-    for (const [x, y] of [...taken, [minutesOf(b), minutesOf(b)]]) {
+    // Перерыв свободным временем не считаем.
+    for (const [x, y] of [...taken.map(([p, q]) => [p - pause, q + pause]), [minutesOf(b), minutesOf(b)]]) {
       if (y < from) continue;
       const to = Math.min(x, minutesOf(b));
       if (to - from >= 15) gaps.push({ gap: true, from, to });
@@ -236,6 +262,7 @@ export function MasterBookings() {
   const windows = useLoad(m && !past && `/master/windows?from=${m.today}&to=${addDays(m.today, 61)}`);
   const [manual, setManual] = useState(false);
   const [cancel, setCancel] = useState(null);
+  const [client, setClient] = useState(null);
   useEffect(() => { if (m && m.status === 'draft' && m.missing.profile) go('/master/setup', { replace: true }); }, [m]);
   const act = async (b, what, body) => { await api(`/master/bookings/${b.id}/${what}`, { method: 'POST', body }); load.reload(); };
   return (
@@ -253,18 +280,19 @@ export function MasterBookings() {
                 <section key={d} className="day-block">
                   <h2>{relativeDay(d, m.today) ? `${relativeDay(d, m.today)}, ${dayText(d, { day: 'numeric', month: 'long' })}` : dayText(d, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
                   <div className="ribbon">
-                  {ribbon(list.filter((b) => dayOf(b.starts_at, m.timezone) === d), windows.data?.[d], m.timezone, d === m.today).map((b) => {
+                  {ribbon(list.filter((b) => dayOf(b.starts_at, m.timezone) === d), windows.data?.[d], m.timezone, d === m.today, m.breakMinutes).map((b) => {
                     if (b.gap) return <article key={`gap${b.from}`} className="visit gap"><div className="visit-time"><b>{hhmmOf(b.from)}</b></div><div className="visit-body" style={{ minHeight: tall(Math.min(b.to - b.from, 120)) }}>Свободно {duration(b.to - b.from)}</div></article>;
                     const started = Date.parse(b.starts_at) <= Date.now();
                     return (
                       <article key={b.id} className={`visit ${Date.parse(b.ends_at) <= Date.now() ? 'ended' : ''}`}>
                         <div className="visit-time"><b>{time(b.starts_at, m.timezone)}</b><span>{time(b.ends_at, m.timezone)}</span></div>
                         <div className="visit-body" style={{ minHeight: tall((Date.parse(b.ends_at) - Date.parse(b.starts_at)) / 6e4) }}>
-                          <p><b className="who-name">{b.client}</b>{b.phone && <>, <a href={`tel:+${b.phone.replace(/\D/g, '')}`}>{b.phone.length === 11 ? `+${b.phone}` : b.phone}</a></>}</p>
+                          <p>{b.client_id ? <button type="button" className="link who-name" onClick={() => setClient(b.client_id)}>{b.client}</button> : <b className="who-name">{b.client}</b>}{b.phone && <>, <a href={`tel:+${b.phone.replace(/\D/g, '')}`}>{b.phone.length === 11 ? `+${b.phone}` : b.phone}</a></>}</p>
                           <p>{b.services}, {rub(b.total)}</p>
                           {b.client_address && <p className="muted">{b.client_address}</p>}
                           {b.comment && <p className="muted">«{b.comment}»</p>}
-                          <p className="muted">{[KIND[b.source], b.client_confirmed_at && 'подтвердила визит', b.status === 'no_show' && 'не пришла', b.no_show_disputed_at && 'пишет, что была на визите'].filter(Boolean).join(', ')}</p>
+                          <p className="muted">{[KIND[b.source], b.client_confirmed_at && 'подтвердила визит', b.blocked && 'новые записи закрыты', b.status === 'no_show' && 'не пришла', b.no_show_disputed_at && 'пишет, что была на визите'].filter(Boolean).join(', ')}</p>
+                          {b.status === 'booked' && !started && b.client_id && b.reminded_at && !b.client_confirmed_at && <p className="badge">Не подтвердила визит</p>}
                           <div className="row">
                             {b.status === 'pending' && !started && <><Button onClick={() => act(b, 'approve')}>Подтвердить</Button><Button kind="quiet" onClick={() => act(b, 'cancel', { closeTime: false })}>Отказать</Button></>}
                             {b.status === 'booked' && !started && <Button kind="text" onClick={() => setCancel(b)}>Отменить</Button>}
@@ -279,6 +307,7 @@ export function MasterBookings() {
               ));
             }}
           </State>
+          {client && <ClientSheet id={client} onClose={() => setClient(null)} onChange={load.reload} />}
           {manual && <ManualSheet m={m} onClose={() => setManual(false)} onDone={() => { setManual(false); toast('Запись внесена'); load.reload(); }} />}
           {cancel && (
             <Sheet title="Отменить запись?" onClose={() => setCancel(null)}>
@@ -290,6 +319,38 @@ export function MasterBookings() {
         </>
       )}
     </State>
+  );
+}
+
+/** Карточка клиентки: сколько раз была и можно ли ей записываться. */
+function ClientSheet({ id, onClose, onChange }) {
+  const { toast } = useApp();
+  const load = useLoad(`/master/clients/${id}`);
+  const c = load.data;
+  const set = async (blocked) => {
+    await api(`/master/clients/${id}/block`, { method: 'POST', body: { blocked } });
+    toast(blocked ? 'Больше не сможет записаться к вам' : 'Снова может записываться');
+    load.reload(); onChange();
+  };
+  return (
+    <Sheet title={c?.name || 'Клиентка'} onClose={onClose}>
+      <State load={load}>
+        {() => (
+          <>
+            {c.phone && <p><a href={`tel:+${c.phone}`}>+{c.phone}</a></p>}
+            <p>{c.visits ? `Была у вас ${c.visits} ${plural(c.visits, 'раз', 'раза', 'раз')}.` : 'Ещё не была у вас.'}{c.no_shows > 0 && ` Не пришла ${c.no_shows} ${plural(c.no_shows, 'раз', 'раза', 'раз')}.`}</p>
+            {c.deleted ? <p className="muted">Профиль удалён.</p> : c.blocked ? (
+              <><p>Записаться к вам и встать в очередь она не может.</p><Button onClick={() => set(false)}>Снова принимать записи</Button></>
+            ) : (
+              <>
+                <p className="muted">Если не хотите её принимать, закройте ей запись. Она увидит, что мастер не принимает от неё записи. Из вашей очереди она выйдет.{c.upcoming > 0 && ' Сделанная запись останется, её можно отменить отдельно.'}</p>
+                <Button kind="danger" onClick={() => set(true)}>Не принимать записи</Button>
+              </>
+            )}
+          </>
+        )}
+      </State>
+    </Sheet>
   );
 }
 
@@ -319,16 +380,45 @@ function ManualSheet({ m, onClose, onDone }) {
 }
 
 // ---------- остальные разделы ----------
-export const MasterWindows = () => { const l = useCabinet(); return <><Title sub={l.data?.windowsUntil && `Выложены до ${dayText(l.data.windowsUntil, { day: 'numeric', month: 'long' })}`}>Окошки</Title><State load={l}>{(m) => <WindowsEditor m={m} onSaved={l.reload} />}</State></>; };
+export const MasterWindows = () => { const l = useCabinet(); return <><Title sub={l.data?.windowsUntil && `Выложены до ${dayText(l.data.windowsUntil, { day: 'numeric', month: 'long' })}`}>Окошки</Title><State load={l}>{(m) => <><WindowsEditor m={m} onSaved={l.reload} /><RulesEditor m={m} onSaved={l.set} /></>}</State></>; };
 export const MasterServices = () => { const l = useCabinet(); return <><Title>Прайс и работы</Title><State load={l}>{(m) => <ServicesEditor m={m} onSaved={l.set} />}</State></>; };
+/** Ссылка на свою страницу. Через бота клиентка сразу сможет получать сообщения. */
+function Share({ share }) {
+  const { toast } = useApp();
+  const list = [['telegram', 'Для Telegram'], ['max', 'Для MAX'], ['site', 'Для браузера']].filter(([k]) => share[k]);
+  const take = async (url) => toast((await copy(url)) ? 'Ссылка скопирована' : 'Не получилось скопировать. Выделите ссылку и скопируйте сами', 'ok');
+  return (
+    <>
+      <h2>Ваша ссылка</h2>
+      <p>Поставьте её в канал, сторис или шапку профиля. По ней сразу открывается ваша страница.</p>
+      {list.map(([k, t], i) => (
+        <div key={k} className="share"><p><b>{t}</b><span>{share[k].replace('https://', '')}</span></p><Button kind={i ? 'quiet' : 'primary'} aria-label={`Скопировать ссылку: ${t}`} onClick={() => take(share[k])}>Скопировать</Button></div>
+      ))}
+    </>
+  );
+}
+
+/** Кому закрыта запись. Пустой список не показываем. */
+function Blocked() {
+  const load = useLoad('/master/clients');
+  const [open, setOpen] = useState(null);
+  return (
+    <>
+      {load.data?.length > 0 && <><h2>Кому закрыта запись</h2><ul className="past-list">{load.data.map((c) => <li key={c.id}><b>{c.name}</b><button type="button" className="link" onClick={() => setOpen(c.id)}>Открыть карточку</button></li>)}</ul></>}
+      {open && <ClientSheet id={open} onClose={() => setOpen(null)} onChange={load.reload} />}
+    </>
+  );
+}
+
 export function MasterProfile() {
   const { toast } = useApp();
   const l = useCabinet();
   const saved = (d) => { l.set(d); toast('Сохранено'); };
-  return <><Title>Профиль</Title><State load={l}>{(m) => <><StatusNote m={m} onChange={l.set} />{m.status === 'published' && <p><Link to={`/m/${m.id}`}>Посмотреть, как видят клиентки</Link></p>}<h2>О вас</h2><ProfileForm m={m} onSaved={saved} /><h2>Где вы принимаете</h2><PlaceForm m={m} onSaved={saved} />{m.status === 'published' && <><h2>Пауза</h2><p>На время отпуска можно убрать страницу из каталога. Сделанные записи останутся, а тем, кому сейчас предложено окошко, мы напишем, что время закрыто.</p><Button kind="quiet" onClick={async () => { l.set(await api('/master/pause', { method: 'POST' })); toast('Страница на паузе'); window.scrollTo(0, 0); }}>Поставить на паузу</Button></>}</>}</State></>;
+  return <><Title>Профиль</Title><State load={l}>{(m) => <><StatusNote m={m} onChange={l.set} />{m.status === 'published' && <p><Link to={`/m/${m.id}`}>Посмотреть, как видят клиентки</Link></p>}{m.status === 'published' && <Share share={m.share} />}<h2>О вас</h2><ProfileForm m={m} onSaved={saved} /><h2>Где вы принимаете</h2><PlaceForm m={m} onSaved={saved} />{m.status === 'published' && <><h2>Пауза</h2><p>На время отпуска можно убрать страницу из каталога. Сделанные записи останутся, а тем, кому сейчас предложено окошко, мы напишем, что время закрыто.</p><Button kind="quiet" onClick={async () => { l.set(await api('/master/pause', { method: 'POST' })); toast('Страница на паузе'); window.scrollTo(0, 0); }}>Поставить на паузу</Button></>}<Blocked /><p><Link to="/profile">Имя, телефон, сообщения и удаление профиля</Link></p></>}</State></>;
 }
 export function MasterWaitlist() {
   const load = useLoad('/master/waitlist');
+  const [client, setClient] = useState(null);
   return (
     <>
       <Title sub="Освободившееся время бот предлагает сам, по порядку">Лист ожидания</Title>
@@ -337,11 +427,12 @@ export function MasterWaitlist() {
           const day = list.filter((w) => w.date === d);
           return (
             <section key={d} className="day-block"><h2>{dayText(d, { weekday: 'long', day: 'numeric', month: 'long' })} <span className="muted">{day.length} {plural(day.length, 'клиентка', 'клиентки', 'клиенток')}</span></h2>
-              <ol className="queue">{day.map((w) => <li key={w.id}><b>{w.client}</b><small>{w.services}, {duration(w.minutes)}, {waitText(w)}</small>{w.offered && <span className="badge">Предложили окошко</span>}</li>)}</ol>
+              <ol className="queue">{day.map((w) => <li key={w.id}><button type="button" className="link" onClick={() => setClient(w.client_id)}>{w.client}</button><small>{w.services}, {duration(w.minutes)}, {waitText(w)}</small>{w.offered && <span className="badge">Предложили окошко</span>}</li>)}</ol>
             </section>
           );
         })}
       </State>
+      {client && <ClientSheet id={client} onClose={() => setClient(null)} onChange={load.reload} />}
     </>
   );
 }

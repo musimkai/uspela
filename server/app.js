@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
+import { createAccount, renameInMessages } from './account.js';
 import { createAuth } from './auth.js';
 import { createAdmin, createCabinet } from './cabinet.js';
 import { createCatalog } from './catalog.js';
@@ -20,6 +21,7 @@ export async function createApp({ core, config, logger = false }) {
   const storage = createStorage(config, pool);
   const catalog = createCatalog({ pool, clock, storage });
   const cabinet = createCabinet({ pool, clock, waitlist, storage, catalog, config });
+  const account = createAccount({ pool, clock, bookings, waitlist, storage });
   const admin = createAdmin({ pool, notify, waitlist });
   app.decorate('auth', auth);
 
@@ -92,8 +94,10 @@ export async function createApp({ core, config, logger = false }) {
         }
         await pool.query('UPDATE users SET name = $2, role = $3, phone = $4, consent_at = COALESCE(consent_at, $5) WHERE id = $1',
           [u.id, name, b.role ?? u.role, phone || null, b.consent === true ? clock() : null]);
+        await renameInMessages(pool, u.id, u.name, name);
         return { ok: true };
       });
+      me.delete('/me', slow, async (req) => account.remove(req.user.id));
       me.post('/logout', async (req) => ok(auth.logout(req.token)));
       me.post('/link', slow, async (req) => auth.requestLogin(req.body?.messenger, req.user.id));
 
@@ -103,10 +107,11 @@ export async function createApp({ core, config, logger = false }) {
       me.get('/bookings', async ({ user }) => {
         const { rows } = await pool.query(
           `SELECT b.id, b.starts_at, b.ends_at, b.total, b.status, b.client_address, b.client_confirmed_at, b.cancelled_by, b.replaces_id, b.no_show_disputed_at,
-             m.user_id AS master_id, m.first_name || ' ' || m.last_name AS master, m.timezone, m.place_type, m.salon, m.city, m.address, m.channel,
+             m.status = 'published' AND NOT EXISTS (SELECT 1 FROM blocks x WHERE x.master_id = m.user_id AND x.client_id = b.client_id) AS can_repeat,
+             m.user_id AS master_id, trim(m.first_name || ' ' || m.last_name) AS master, m.timezone, m.place_type, m.salon, m.city, m.address, m.channel,
              CASE WHEN b.status = 'booked' THEN m.address_private ELSE '' END AS address_private,
              CASE WHEN b.status = 'booked' THEN m.directions ELSE '' END AS directions,
-             (SELECT array_agg(service_id ORDER BY service_id) FROM booking_services WHERE booking_id = b.id) AS service_ids,
+             COALESCE((SELECT array_agg(service_id ORDER BY service_id) FROM booking_services WHERE booking_id = b.id), '{}') AS service_ids,
              (SELECT string_agg(name, ', ' ORDER BY service_id) FROM booking_services WHERE booking_id = b.id) AS services,
              (SELECT rating FROM reviews WHERE booking_id = b.id) AS rating
            FROM bookings b JOIN masters m ON m.user_id = b.master_id WHERE b.client_id = $1 ORDER BY b.starts_at DESC LIMIT 100`, [user.id]);
@@ -191,6 +196,10 @@ export async function createApp({ core, config, logger = false }) {
         m.post('/bookings/:id/approve', async (req) => bookings.approve(req.user.id, id(req)));
         m.post('/bookings/:id/cancel', async (req) => bookings.cancelByMaster(req.user.id, id(req), { closeTime: Boolean(req.body?.closeTime) }));
         m.post('/bookings/:id/no-show', async (req) => bookings.markNoShow(req.user.id, id(req)));
+        m.put('/rules', async (req) => { await bookings.setRules(req.user.id, req.body || {}); return cabinet.get(req.user.id); });
+        m.get('/clients', async (req) => cabinet.blockedList(req.user.id));
+        m.get('/clients/:id', async (req) => cabinet.client(req.user.id, id(req)));
+        m.post('/clients/:id/block', async (req) => bookings.setBlocked(req.user.id, id(req), req.body?.blocked === true));
         m.get('/waitlist', async (req) => cabinet.waiting(req.user.id));
       }, { prefix: '/master' });
 

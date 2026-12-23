@@ -107,6 +107,15 @@ export const moment = (d, tz) => `${dayText(dayOf(d, tz))} в\u00a0${time(d, tz)
 export const addDays = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 export const weekday = (iso) => (new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7; // 0 — понедельник
 export const PLACE = { salon: 'В салоне', home: 'Дома у мастера', visit: 'С выездом' };
+/** Копирование: в приложениях мессенджеров новый способ бывает запрещён, поэтому есть запасной. */
+export async function copy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* пробуем по-старому */ }
+  const el = Object.assign(document.createElement('textarea'), { value: text, readOnly: true });
+  el.style.cssText = 'position:fixed;opacity:0';
+  (document.querySelector('dialog[open]') || document.body).append(el);
+  el.select();
+  try { return document.execCommand('copy'); } catch { return false; } finally { el.remove(); }
+}
 export const WAIT_DAYS = 5;
 export const clockText = (n) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
 /** Время начала из заявки в очередь. 839 — это «до 14:00», не включая 14:00. */

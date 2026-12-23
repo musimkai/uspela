@@ -14,7 +14,18 @@ export async function lockMaster(c, masterId) {
 }
 
 /** Записи одной клиентки к разным мастерам тоже идут по одной. Порядок всегда такой: сначала мастер, потом клиентка. */
-export const lockClient = (c, clientId) => c.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [clientId]);
+export async function lockClient(c, clientId) {
+  const { rows: [u] } = await c.query('SELECT deleted_at FROM users WHERE id = $1 FOR NO KEY UPDATE', [clientId]);
+  if (!u || u.deleted_at) fail('Профиль удалён. Войдите заново', 401);
+}
+
+export const isBlocked = async (db, masterId, clientId) =>
+  (await db.query('SELECT 1 FROM blocks WHERE master_id = $1 AND client_id = $2', [masterId, clientId])).rowCount > 0;
+/** Мастер видит только тех, кто записывался к ней или ждал в очереди. */
+export const knows = async (db, masterId, clientId) => (await db.query(
+  `SELECT 1 WHERE EXISTS (SELECT 1 FROM bookings WHERE master_id = $1 AND client_id = $2)
+     OR EXISTS (SELECT 1 FROM waitlist WHERE master_id = $1 AND client_id = $2)`, [masterId, clientId])).rowCount > 0;
+export const BLOCKED_TEXT = 'Этот мастер не принимает от вас записи. Выберите другого';
 
 /** Текст отказа, если будущих записей уже слишком много, иначе null. */
 export async function overLimit(db, clientId, masterId, now, exceptId = null) {
@@ -41,7 +52,7 @@ export const covered = (windows, start, end) => !subtract([{ start, end }], merg
 
 export const askMaster = (notify, c, master, booking, clientName, services) => notify(c, master.user_id, 'master_pending',
   `${clientName} хочет записаться: ${when(booking.starts_at, master)}, ${services}. У клиентки были поздние отмены или неявка, поэтому нужно ваше решение.`,
-  { urgent: true, buttons: [{ text: 'Подтвердить', action: `booking.approve:${booking.id}` }, { text: 'Отказать', action: `booking.reject:${booking.id}` }] });
+  { urgent: true, aboutId: booking.client_id, buttons: [{ text: 'Подтвердить', action: `booking.approve:${booking.id}` }, { text: 'Отказать', action: `booking.reject:${booking.id}` }] });
 
 export async function pickServices(db, masterId, ids, { strict = true } = {}) {
   const unique = [...new Set((ids || []).map(Number))];

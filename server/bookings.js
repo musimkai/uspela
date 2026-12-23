@@ -1,12 +1,11 @@
 import { tx } from './db.js';
 import { fail } from './errors.js';
-import { HOUR, addDays, at, dateOf, dayBounds, isDate, plusMin } from './time.js';
-import { NO_SHOW_MARK_HOURS, TRUST_DAYS, isLateCancel, pendingUntil } from './rules.js';
-import { freeRanges, loadRanges, startsIn, subtract } from './slots.js';
+import { HOUR, MIN, addDays, at, dateOf, dayBounds, isDate, plusMin } from './time.js';
+import { NO_SHOW_MARK_HOURS, TRUST_DAYS, BREAKS, LEADS, isLateCancel, pendingUntil } from './rules.js';
+import { loadRanges, startsFor, subtract } from './slots.js';
 import {
-  askMaster, clientIsBusy, covered, dayLabel, fullAddress, fullName, lockClient, lockMaster, needsApproval, overLimit, pickServices, rub, saveBookingServices, when,
+  BLOCKED_TEXT, askMaster, clientIsBusy, covered, dayLabel, fullAddress, fullName, isBlocked, knows, lockClient, lockMaster, needsApproval, overLimit, pickServices, rub, saveBookingServices, when,
 } from './common.js';
-import { daysText } from './waitlist.js';
 
 const clean = (s, max) => String(s ?? '').trim().slice(0, max);
 const parseStart = (s) => {
@@ -77,6 +76,7 @@ export function createBookings({ pool, clock, notify, waitlist }) {
     if (master.user_id === userId) fail('Нельзя записаться к самой себе. Время можно закрыть в кабинете');
     if (master.place_type === 'visit' && !clientAddress) fail('Укажите адрес, куда приехать мастеру');
     if (start <= now) fail('Это время уже прошло', 409);
+    if (await isBlocked(c, masterId, userId)) fail(BLOCKED_TEXT, 409);
 
     const services = await pickServices(c, masterId, serviceIds);
     const end = plusMin(start, services.minutes);
@@ -84,8 +84,10 @@ export function createBookings({ pool, clock, notify, waitlist }) {
     const limit = await overLimit(c, userId, masterId, now, old?.id);
     if (limit) fail(limit, 409);
     const pending = await needsApproval(c, userId, now);
-    const free = await freeRanges(c, masterId, ...dayBounds(dateOf(start, master.timezone), master.timezone), [!pending && old?.id]);
-    if (!startsIn(free, services.minutes, now).some((s) => +s === +start)) fail('Это время только что заняли. Выберите другое', 409);
+    const starts = await startsFor(c, master, dayBounds(dateOf(start, master.timezone), master.timezone), services.minutes, now, [!pending && old?.id]);
+    if (!starts.some((s) => +s === +start)) {
+      fail(start - now < master.lead_minutes * MIN ? 'На это время записаться уже поздно. Выберите другое' : 'Это время только что заняли. Выберите другое', 409);
+    }
     if (await clientIsBusy(c, userId, start, end, old?.id)) fail('На это время у вас уже есть другая запись', 409);
 
     if (old && !pending) await markCancelled(c, old.id, 'client', isLateCancel(now, old.starts_at));
@@ -106,7 +108,7 @@ export function createBookings({ pool, clock, notify, waitlist }) {
       await notify(c, masterId, 'master_booked',
         old ? `Перенос: ${client.name}, ${services.names}. Было ${when(old.starts_at, master)}, стало ${when(start, master)}.`
           : `Новая запись: ${when(start, master)}, ${client.name}, ${services.names}.`,
-        { buttons: [{ text: 'Открыть записи', path: '/master' }] });
+        { aboutId: userId, buttons: [{ text: 'Открыть записи', path: '/master' }] });
       if (old) await releaseOld(c, master, old, start, end);
     }
     return { id: b.id, status: b.status };
@@ -121,7 +123,7 @@ export function createBookings({ pool, clock, notify, waitlist }) {
     await markCancelled(c, b.id, 'client', late);
     await notify(c, master.user_id, 'master_cancelled',
       `${b.client_name} отменила запись: ${when(b.starts_at, master)}, ${b.services}. Если кто-то ждёт это время, предложим его по очереди.`,
-      { buttons: [{ text: 'Открыть записи', path: '/master' }] });
+      { aboutId: userId, buttons: [{ text: 'Открыть записи', path: '/master' }] });
     await waitlist.release(c, master, b.starts_at, b.ends_at, { freedBy: userId });
     return { ok: true, late };
   });
@@ -130,11 +132,20 @@ export function createBookings({ pool, clock, notify, waitlist }) {
   async function dropByMaster(c, master, b) {
     await markCancelled(c, b.id, 'master');
     if (b.client_id) {
+      const gone = master.status === 'deleted';
       const text = b.status === 'pending'
-        ? `Мастер не подтвердил запись: ${when(b.starts_at, master)}, ${fullName(master)}.${b.replaces_id ? ' Прежняя запись действует.' : ''}`
-        : `Мастер отменил запись: ${when(b.starts_at, master)}, ${fullName(master)}, ${b.services}. Можно выбрать другое время.`;
-      await notify(c, b.client_id, 'cancelled', text, { urgent: true, buttons: [{ text: 'Выбрать время', path: `/m/${master.user_id}` }] });
+        ? `Мастер не подтвердил запись: ${when(b.starts_at, master)}, ${fullName(master)}.${b.replaces_id && !gone ? ' Прежняя запись действует.' : ''}`
+        : `Мастер отменил запись: ${when(b.starts_at, master)}, ${fullName(master)}, ${b.services}. ${gone ? 'Страницы этого мастера больше нет.' : 'Можно выбрать другое время.'}`;
+      await notify(c, b.client_id, 'cancelled', text,
+        { urgent: true, buttons: [gone ? { text: 'Выбрать мастера', path: '/' } : { text: 'Выбрать время', path: `/m/${master.user_id}` }] });
     }
+  }
+
+  /** Мастер удаляет страницу: все будущие записи отменяются. */
+  async function dropAll(c, master) {
+    const { rows } = await c.query(
+      `SELECT id FROM bookings WHERE master_id = $1 AND status IN ('booked', 'pending') AND starts_at > $2 ORDER BY starts_at`, [master.user_id, clock()]);
+    for (const { id } of rows) await dropByMaster(c, master, (await load(c, id)).booking);
   }
 
   /** closeTime: время закрывается (мастер занята), иначе оно уходит очереди. */
@@ -225,7 +236,7 @@ export function createBookings({ pool, clock, notify, waitlist }) {
     if (b.status === 'done') return { ok: true };
     if (b.status !== 'no_show') fail('У этой записи нет отметки о неявке', 409);
     await c.query(`UPDATE bookings SET status = 'done', no_show_disputed_at = $2 WHERE id = $1`, [id, clock()]);
-    await notify(c, master.user_id, 'no_show_disputed', `${b.client_name} пишет, что была на визите: ${when(b.starts_at, master)}, ${b.services}. Отметку о неявке сняли.`);
+    await notify(c, master.user_id, 'no_show_disputed', `${b.client_name} пишет, что была на визите: ${when(b.starts_at, master)}, ${b.services}. Отметку о неявке сняли.`, { aboutId: userId });
     return { ok: true };
   });
 
@@ -285,18 +296,37 @@ export function createBookings({ pool, clock, notify, waitlist }) {
       await dropByMaster(c, master, b);
       await waitlist.release(c, master, b.starts_at, b.ends_at, { freedBy: b.client_id });
     }
-    if (master.status === 'published') {
-      const news = new Map(); // одна заявка — одно сообщение, даже если открылось несколько дней
-      for (const [key, e] of await waitlist.whoFits(c, master, dates)) if (!before.has(key)) news.set(e.id, [...(news.get(e.id) || []), e]);
-      for (const list of news.values()) {
-        const [e] = list;
-        await notify(c, e.client_id, 'new_windows',
-          `${fullName(master)}: появилось свободное время на ${daysText(list.map((x) => x.date))}. Вы ждали ${list.length > 1 ? 'эти дни' : 'этот день'}. Окошки видны всем, поэтому лучше не откладывать.`,
-          { buttons: [{ text: 'Выбрать время', path: `/m/${masterId}?services=${e.service_ids.join('-')}&date=${e.date}` }] });
-      }
+    await waitlist.announce(c, master, dates, before);
+    return { ok: true };
+  });
+
+  /** Срок записи и перерыв. Если времени стало больше, ждущие узнают об этом так же, как о новых окошках. */
+  const setRules = (masterId, body) => guarded(async (c) => {
+    const lead = Number(body.leadMinutes);
+    const pause = Number(body.breakMinutes);
+    if (!LEADS.includes(lead) || !BREAKS.includes(pause)) fail('Выберите вариант из списка');
+    const master = await lockMaster(c, masterId);
+    const { rows } = await c.query(
+      `SELECT DISTINCT d.date FROM waitlist w JOIN waitlist_days d ON d.waitlist_id = w.id WHERE w.master_id = $1 AND w.status = 'active' AND d.date >= $2`,
+      [masterId, dateOf(clock(), master.timezone)]);
+    const dates = rows.map((x) => x.date);
+    const before = await waitlist.whoFits(c, master, dates);
+    const { rows: [next] } = await c.query('UPDATE masters SET lead_minutes = $2, break_minutes = $3 WHERE user_id = $1 RETURNING *', [masterId, lead, pause]);
+    await waitlist.announce(c, next, dates, before);
+    return { ok: true };
+  });
+
+  /** Мастер не принимает записи от этой клиентки. Сделанные записи остаются, их можно отменить отдельно. */
+  const setBlocked = (masterId, clientId, blocked) => guarded(async (c) => {
+    const master = await lockMaster(c, masterId);
+    if (!(await knows(c, masterId, clientId))) fail('Клиентка не найдена', 404);
+    if (!blocked) await c.query('DELETE FROM blocks WHERE master_id = $1 AND client_id = $2', [masterId, clientId]);
+    else {
+      await c.query('INSERT INTO blocks VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [masterId, clientId, clock()]);
+      await waitlist.closeFor(c, master, clientId);
     }
     return { ok: true };
   });
 
-  return { create, cancelByClient, cancelByMaster, approve, expirePending, confirmVisit, createManual, markNoShow, wasThere, setDays };
+  return { setRules, setBlocked, dropAll, create, cancelByClient, cancelByMaster, approve, expirePending, confirmVisit, createManual, markNoShow, wasThere, setDays };
 }

@@ -1,4 +1,5 @@
 import { tx } from '../db.js';
+import { fullName } from '../common.js';
 import { UserError } from '../errors.js';
 
 /**
@@ -22,9 +23,25 @@ export function createDialog({ core, auth, log = console }) {
       };
     }
     await tx(pool, (c) => auth.userByAccount(c, messenger, from.id, from.name, from.chat));
+    const shared = /^m(\d{1,15})$/.exec(payload || '');
+    if (shared) {
+      const { rows: [m] } = await pool.query(`SELECT user_id, first_name, last_name FROM masters WHERE user_id = $1 AND status = 'published'`, [shared[1]]);
+      return m
+        ? { text: `${fullName(m)}: прайс, работы и свободные окошки. Если время занято, встаньте в лист ожидания: я напишу, когда оно освободится.`, buttons: [site('Выбрать время', `/m/${m.user_id}`)] }
+        : { text: 'Этот мастер сейчас не принимает записи. Можно выбрать другого.', buttons: [site('Выбрать мастера')] };
+    }
     return {
       text: 'Это «Успела», запись к мастерам красоты. Если время занято, встаньте в лист ожидания: я напишу, когда окошко освободится.',
       buttons: [site('Я клиентка', '/start/client'), site('Я мастер', '/start/master')],
+    };
+  }
+
+  /** Обычное сообщение: бот не умеет вести переписку, но не должен молчать. */
+  async function hello(messenger, from) {
+    await tx(pool, (c) => auth.userByAccount(c, messenger, from.id, from.name, from.chat));
+    return {
+      text: 'Я отвечаю только кнопками, а сообщения здесь никто не читает. Записаться, перенести или отменить визит можно в приложении. Вопрос или жалобу отправьте через «Написать нам».',
+      buttons: [site('Выбрать мастера'), site('Мои записи', '/bookings'), site('Написать нам', '/feedback')],
     };
   }
 
@@ -70,5 +87,5 @@ export function createDialog({ core, auth, log = console }) {
     }
   }
 
-  return { start, press, act };
+  return { start, hello, press, act };
 }

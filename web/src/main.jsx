@@ -108,6 +108,7 @@ function Profile() {
   const [name, setName] = useState(me.name);
   const [phone, setPhone] = useState(me.phone ? `+${me.phone}` : '');
   const [link, setLink] = useState(null);
+  const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     if (!link) return undefined;
     const t = setInterval(async () => {
@@ -136,7 +137,20 @@ function Profile() {
       <p className="row between"><span>Сейчас вы {me.role === 'master' ? 'мастер' : 'клиентка'}</span><Button kind="quiet" onClick={async () => { if (await ensure(other)) go(other === 'master' ? '/master' : '/'); }}>{other === 'master' ? 'Стать мастером' : 'Стать клиенткой'}</Button></p>
       {me.isAdmin && <p><Link to="/admin">Обращения и мастера</Link></p>}
       <p><Link to="/policy">Что мы храним и зачем</Link></p>
-      <Button kind="quiet" onClick={signOut}>Выйти</Button>
+      <div className="row"><Button kind="quiet" onClick={signOut}>Выйти</Button><Button kind="text" onClick={() => setLeaving(true)}>Удалить профиль</Button></div>
+      {leaving && (
+        <Sheet title="Удалить профиль?" onClose={() => setLeaving(false)}>
+          <p>Вернуть его будет нельзя.</p>
+          <ul className="plain">
+            <li>Все будущие записи отменятся, второй стороне придёт сообщение.</li>
+            <li>Имя, телефон, адреса, переписка с нами и заявки в очередь сотрутся.</li>
+            {me.role === 'master' && <li>Ваша страница, прайс и фото исчезнут из каталога.</li>}
+            <li>Отзывы останутся без имени. Сообщения, которые бот уже отправил другим, остаются в их чатах.</li>
+          </ul>
+          <Button kind="danger" onClick={async () => { await api('/me', { method: 'DELETE' }); setToken(null); await refresh(); toast('Профиль удалён'); go('/', { replace: true }); }}>Удалить навсегда</Button>
+          <Button kind="quiet" onClick={() => setLeaving(false)}>Оставить</Button>
+        </Sheet>
+      )}
     </>
   );
 }
@@ -148,7 +162,7 @@ function Policy() {
       <p className="note">Черновик. Перед запуском его должен заменить текст, проверенный юристом.</p>
       <p>Храним имя и номер аккаунта в мессенджере, телефон, если вы его указали, записи, заявки в лист ожидания, отзывы и обращения. Для мастеров также адрес, прайс и фото работ.</p>
       <p>Это нужно, чтобы записать вас, напомнить о визите и предложить освободившееся время. Мастер видит ваше имя, телефон и комментарий к записи. Квартиру и домофон мастера видит только клиентка с подтверждённой записью.</p>
-      <p>Чтобы удалить данные или отозвать согласие, напишите в <Link to="/feedback">обратную связь</Link>.</p>
+      <p>Удалить данные и отозвать согласие можно в <Link to="/profile">профиле</Link>, кнопка «Удалить профиль». Будущие записи при этом отменятся. Вопросы присылайте в <Link to="/feedback">обратную связь</Link>.</p>
     </article>
   );
 }

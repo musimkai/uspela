@@ -44,6 +44,10 @@ export function createTelegram({ token, apiUrl, publicUrl, secret: rawSecret }) 
       await ctx.editMessageReplyMarkup().catch(() => {}); // убираем нажатые кнопки
       await ctx.reply(r.text, markup(r.buttons));
     });
+    priv.on('message', async (ctx) => {
+      const r = await dialog.hello('telegram', from(ctx));
+      await ctx.reply(r.text, markup(r.buttons));
+    });
     bot.catch((e) => log.error(e.error));
   }
 

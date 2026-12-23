@@ -50,6 +50,7 @@ export function createMax({ token, username, apiUrl, publicUrl, secret, pool }) 
       if (recipient.chat_type !== 'dialog' || sender?.is_bot) return;
       const m = /^\/start(?:\s+(\S+))?/.exec(body?.text || '');
       if (m) return send(recipient.chat_id, await dialog.start('max', person(sender, recipient.chat_id), m[1]));
+      return send(recipient.chat_id, await dialog.hello('max', person(sender, recipient.chat_id)));
     }
     if (u.update_type === 'message_callback') {
       const chat = u.message?.recipient?.chat_id;

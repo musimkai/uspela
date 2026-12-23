@@ -168,7 +168,7 @@ test('7. Неявку можно отметить только сутки, кл�
 
 test('Пауза: предложение отозвано, новое время очереди не предлагаем, записи остаются', async () => {
   const { createCabinet } = await import('../server/cabinet.js');
-  const cabinet = createCabinet({ pool: t.pool, clock: t.clock, waitlist: t.core.waitlist, catalog: { photo: (p) => p }, config: { city: 'Москва', timezone: 'Europe/Moscow' } });
+  const cabinet = createCabinet({ pool: t.pool, clock: t.clock, waitlist: t.core.waitlist, catalog: { photo: (p) => p }, config: { city: 'Москва', timezone: 'Europe/Moscow', telegram: {}, max: {} } });
   const { m, vika, offer } = await offered();
   assert.equal((await cabinet.pause(m.id)).status, 'paused');
   assert.equal((await t.core.waitlist.accept(vika, offer.id)).ok, false);

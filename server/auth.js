@@ -26,7 +26,7 @@ export function verifyInitData(initData, botToken, now = new Date(), maxAge = DA
   if (!(now - ts < maxAge)) return null;
   try {
     const user = JSON.parse(params.get('user'));
-    return user?.id ? { id: String(user.id), name: [user.first_name, user.last_name].filter(Boolean).join(' ') } : null;
+    return user?.id ? { id: String(user.id), name: [user.first_name, user.last_name].filter(Boolean).join(' '), canWrite: user.allows_write_to_pm === true } : null;
   } catch {
     return null;
   }
@@ -60,7 +60,9 @@ export function createAuth({ pool, clock, config }) {
   const loginWithInitData = async (messenger, initData) => {
     const who = verifyInitData(initData, config[messenger].token, clock());
     if (!who) fail('Не удалось подтвердить вход. Закройте страницу и откройте её из бота ещё раз', 401);
-    return tx(pool, async (c) => openSession(c, await userByAccount(c, messenger, who.id, who.name)));
+    return tx(pool, async (c) => openSession(c, await userByAccount(c, messenger, who.id, who.name,
+      // В Telegram номер личного чата равен номеру человека, поэтому можно писать и без «Старт», если он разрешил.
+      messenger === 'telegram' && who.canWrite ? who.id : null)));
   };
 
   const loginDev = (name) => tx(pool, async (c) => {

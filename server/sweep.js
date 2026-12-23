@@ -45,12 +45,15 @@ export function createSweep({ pool, clock, notify, waitlist, bookings, notifier,
     await each(upcoming('reminded_2h_at'), [now, plus(2 * HOUR), 2.5], reminder('reminded_2h_at', 'Скоро визит', visitButtons));
 
     await each(
-      `SELECT b.id, b.client_id, m.first_name, m.last_name FROM bookings b JOIN masters m ON m.user_id = b.master_id
+      `SELECT b.id, b.client_id, b.master_id, m.first_name, m.last_name, m.status AS master_status,
+         (SELECT string_agg(service_id::text, '-' ORDER BY service_id) FROM booking_services WHERE booking_id = b.id) AS service_ids
+       FROM bookings b JOIN masters m ON m.user_id = b.master_id
        WHERE b.status = 'booked' AND b.ends_at <= $1`, [now], (b) => tx(pool, async (c) => {
         const { rowCount } = await c.query(`UPDATE bookings SET status = 'done' WHERE id = $1 AND status = 'booked'`, [b.id]);
         if (rowCount && b.client_id) {
           await notify(c, b.client_id, 'review', `Как прошёл визит? Мастер: ${fullName(b)}. Отзыв поможет другим выбрать.`,
-            { buttons: [{ text: 'Оставить отзыв', path: `/bookings/${b.id}/review` }] });
+            { buttons: [{ text: 'Оставить отзыв', path: `/bookings/${b.id}/review` },
+              ...(b.master_status === 'published' ? [{ text: 'Записаться ещё раз', path: `/m/${b.master_id}?services=${b.service_ids || ''}` }] : [])] });
         }
       }));
 

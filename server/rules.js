@@ -13,6 +13,10 @@ export const NIGHT_FROM = 22;
 export const MORNING = 9;
 export const WAIT_DAYS = 5; // столько дней помещается в одну заявку в очередь
 
+export const LEADS = [0, 30, 60, 120, 180, 360, 720, 1440]; // за сколько минут закрывается запись
+export const BREAKS = [0, 10, 15, 20, 30, 45, 60, 90, 120];
+export const breakOf = (m) => m.break_minutes ?? (m.place_type === 'visit' ? 60 : 0);
+
 export const isNight = (now, tz) => { const { hour } = local(now, tz); return hour >= NIGHT_FROM || hour < MORNING; };
 
 /**

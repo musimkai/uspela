@@ -158,7 +158,7 @@ export function MasterPage({ id }) {
           </ul>
 
           <h2>День и время</h2>
-          {ids.length ? (
+          {m.blocked ? <p className="note">Этот мастер не принимает от вас записи. <Link to="/">Выбрать другого</Link></p> : ids.length ? (
             <>
               <TimePicker masterId={m.id} tz={m.timezone} today={m.today} services={ids} date={date} setDate={setDate} start={start} setStart={setStart} />
               {date && <p className="wait-offer">Нет удобного времени? <button type="button" className="link" onClick={() => setSheet('wait')}>Встать в лист ожидания</button></p>}
@@ -168,7 +168,7 @@ export function MasterPage({ id }) {
           <h2 id="reviews">Отзывы</h2>
           {m.reviews.length ? <Reviews list={m.reviews} /> : <p className="muted">Отзывов пока нет.</p>}
 
-          {chosen.length > 0 && (
+          {chosen.length > 0 && !m.blocked && (
             <div className="bar">
               <span><b>{rub(total)}</b><small>{duration(minutes)}{start && date ? `, ${dayText(date, { day: 'numeric', month: 'short' })} в ${time(start, m.timezone)}` : ''}</small></span>
               <Button disabled={!start} onClick={async () => { if (await ensure('client')) setSheet('book'); }}>{start ? 'Записаться' : 'Выберите время'}</Button>
@@ -192,7 +192,7 @@ export function MasterPage({ id }) {
 }
 
 function BookSheet({ m, chosen, total, start, onClose, onDone }) {
-  const [clientAddress, setAddress] = useState('');
+  const [clientAddress, setAddress] = useState(m.lastAddress);
   const [comment, setComment] = useState('');
   return (
     <Sheet title="Проверьте запись" onClose={onClose}>
@@ -212,7 +212,7 @@ function WaitSheet({ m, ids, date, onClose }) {
   const [dates, setDates] = useState([date]);
   const [part, setPart] = useState('any');
   const [own, setOwn] = useState([600, 1080]);
-  const [clientAddress, setAddress] = useState('');
+  const [clientAddress, setAddress] = useState(m.lastAddress);
   const [timeFrom, timeTo] = part === 'own' ? own : PARTS.find(([k]) => k === part).slice(2);
   const toggle = (d) => {
     if (dates.includes(d)) setDates(dates.filter((x) => x !== d));
@@ -340,7 +340,7 @@ export function MyBookings() {
               {past.length > 0 && <h2>Прошлые</h2>}
               <ul className="past-list">
                 {past.map((b) => (
-                  <li key={b.id}><span><b>{b.master}</b><small>{moment(b.starts_at, b.timezone)}, {b.services}</small></span>
+                  <li key={b.id}><span><b>{b.master}</b><small>{moment(b.starts_at, b.timezone)}, {b.services}</small>{b.can_repeat && b.status !== 'no_show' && <Link className="again" to={`/m/${b.master_id}?services=${b.service_ids.join('-')}`} aria-label={`Записаться ещё раз: ${b.master}, ${b.services}`}>Записаться ещё раз</Link>}</span>
                     {b.status === 'no_show' ? <span className="row"><span className="muted">Неявка</span><button type="button" className="link" onClick={async () => { await api(`/bookings/${b.id}/was-there`, { method: 'POST' }); toast('Отметку сняли'); again(); }}>Я была</button></span> : b.status === 'done' && !b.rating ? <Link to={`/bookings/${b.id}/review`}>Оставить отзыв</Link> : <span className="muted">{b.rating ? `★ ${b.rating}` : STATUS[b.status]}</span>}</li>
                 ))}
               </ul>

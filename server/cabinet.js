@@ -3,13 +3,21 @@ import { DateTime } from 'luxon';
 import sharp from 'sharp';
 import { tx } from './db.js';
 import { fail } from './errors.js';
+import { breakOf } from './rules.js';
 import { addDays, dateOf, dayBounds, humanTime, isDate } from './time.js';
-import { fullName, lockMaster } from './common.js';
+import { fullName, knows, lockMaster } from './common.js';
 
 const MAX_PHOTOS = 20;
 const text = (v, max) => String(v ?? '').trim().slice(0, max);
 
 export function createCabinet({ pool, clock, waitlist, storage, catalog, config }) {
+  /** Ссылка через бота: клиентка попадает к мастеру внутри мессенджера, и бот сразу может ей писать. */
+  const share = (id) => ({
+    ...(config.telegram.token && config.telegram.username && { telegram: `https://t.me/${config.telegram.username}?start=m${id}` }),
+    ...(config.max.token && config.max.username && { max: `https://max.ru/${config.max.username}?start=m${id}` }),
+    site: `${config.publicUrl}/m/${id}`,
+  });
+
   async function get(userId) {
     await pool.query('INSERT INTO masters (user_id, city, timezone) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [userId, config.city, config.timezone]);
     const { rows: [m] } = await pool.query('SELECT * FROM masters WHERE user_id = $1', [userId]);
@@ -26,6 +34,7 @@ export function createCabinet({ pool, clock, waitlist, storage, catalog, config 
     return {
       id: m.user_id, firstName: m.first_name, lastName: m.last_name, about: m.about, placeType: m.place_type, salon: m.salon, city: m.city,
       address: m.address, addressPrivate: m.address_private, directions: m.directions, channel: m.channel, timezone: m.timezone,
+      leadMinutes: m.lead_minutes, breakMinutes: breakOf(m), share: share(m.user_id),
       status: m.status, statusReason: m.status_reason, services, photos: photos.map(catalog.photo), missing,
       windowsUntil: w.last && dateOf(w.last, m.timezone), today: dateOf(clock(), m.timezone),
     };
@@ -159,7 +168,9 @@ export function createCabinet({ pool, clock, waitlist, storage, catalog, config 
     const a = isDate(from) ? from : m.today;
     const b = isDate(to) ? to : addDays(a, 31);
     const { rows } = await pool.query(
-      `SELECT b.id, b.starts_at, b.ends_at, b.total, b.status, b.source, b.comment, b.client_address, b.client_confirmed_at, b.no_show_disputed_at,
+      `SELECT b.id, b.starts_at, b.ends_at, b.total, b.status, b.source, b.comment, b.client_address, b.client_confirmed_at, b.no_show_disputed_at, b.client_id,
+         COALESCE(b.reminded_24h_at, b.reminded_2h_at) AS reminded_at,
+         EXISTS (SELECT 1 FROM blocks x WHERE x.master_id = b.master_id AND x.client_id = b.client_id) AS blocked,
          COALESCE(u.name, b.manual_name) AS client, COALESCE(u.phone, b.manual_phone) AS phone,
          (SELECT string_agg(name, ', ' ORDER BY service_id) FROM booking_services WHERE booking_id = b.id) AS services
        FROM bookings b LEFT JOIN users u ON u.id = b.client_id
@@ -171,20 +182,34 @@ export function createCabinet({ pool, clock, waitlist, storage, catalog, config 
   const waiting = async (userId) => {
     const m = await get(userId);
     return (await pool.query(
-      `SELECT w.id, d.date, w.time_from, w.time_to, w.minutes, d.joined_at, u.name AS client,
+      `SELECT w.id, d.date, w.time_from, w.time_to, w.minutes, d.joined_at, u.name AS client, w.client_id,
          (SELECT string_agg(name, ', ' ORDER BY id) FROM services WHERE id = ANY(w.service_ids)) AS services,
          EXISTS (SELECT 1 FROM offers o WHERE o.waitlist_id = w.id AND o.status = 'pending' AND (o.starts_at AT TIME ZONE $3)::date = d.date) AS offered
        FROM waitlist w JOIN waitlist_days d ON d.waitlist_id = w.id JOIN users u ON u.id = w.client_id
        WHERE w.master_id = $1 AND w.status = 'active' AND d.date >= $2 ORDER BY d.date, d.joined_at, w.id`, [userId, m.today, m.timezone])).rows;
   };
 
-  return { get, saveProfile, savePlace, saveService, removeService, addPhoto, removePhoto, publish, pause, windows, bookingsList, waiting };
+  /** Карточка клиентки. Телефон виден, только если она записывалась. */
+  async function client(userId, clientId) {
+    if (!(await knows(pool, userId, clientId))) fail('Клиентка не найдена', 404);
+    const { rows: [c] } = await pool.query(
+      `SELECT u.id, u.name, u.deleted_at IS NOT NULL AS deleted, CASE WHEN count(b.id) > 0 THEN u.phone END AS phone,
+         count(b.id) FILTER (WHERE b.status = 'done') AS visits, count(b.id) FILTER (WHERE b.status = 'no_show') AS no_shows,
+         count(b.id) FILTER (WHERE b.status IN ('booked', 'pending') AND b.starts_at > $3) AS upcoming,
+         EXISTS (SELECT 1 FROM blocks WHERE master_id = $1 AND client_id = u.id) AS blocked
+       FROM users u LEFT JOIN bookings b ON b.client_id = u.id AND b.master_id = $1 WHERE u.id = $2 GROUP BY u.id`, [userId, clientId, clock()]);
+    return c;
+  }
+  const blockedList = async (userId) => (await pool.query(
+    'SELECT u.id, u.name FROM blocks x JOIN users u ON u.id = x.client_id WHERE x.master_id = $1 ORDER BY x.created_at DESC', [userId])).rows;
+
+  return { client, blockedList, get, saveProfile, savePlace, saveService, removeService, addPhoto, removePhoto, publish, pause, windows, bookingsList, waiting };
 }
 
 export function createAdmin({ pool, notify, waitlist }) {
   const mastersList = async () => (await pool.query(
     `SELECT user_id AS id, first_name AS "firstName", last_name AS "lastName", status, status_reason AS reason, published_at FROM masters
-     WHERE status <> 'draft' ORDER BY status = 'hidden' DESC, last_name LIMIT 300`)).rows;
+     WHERE status NOT IN ('draft', 'deleted') ORDER BY status = 'hidden' DESC, last_name LIMIT 300`)).rows;
 
   /** Скрыть страницу после жалобы или вернуть её. На публикацию новых мастеров не влияет. */
   const setMaster = (id, status, reason) => tx(pool, async (c) => {
@@ -192,7 +217,7 @@ export function createAdmin({ pool, notify, waitlist }) {
     const why = text(reason, 300);
     if (status === 'hidden' && !why) fail('Напишите мастеру причину');
     const m = await lockMaster(c, id);
-    if (status === 'hidden' ? m.status === 'draft' : m.status !== 'hidden') fail('Со страницей этого мастера так сделать нельзя', 409);
+    if (status === 'hidden' ? ['draft', 'deleted'].includes(m.status) : m.status !== 'hidden') fail('Со страницей этого мастера так сделать нельзя', 409);
     await c.query('UPDATE masters SET status = $2, status_reason = $3 WHERE user_id = $1', [id, status, why]);
     if (status === 'hidden') await waitlist.withdraw(c, { ...m, status });
     await notify(c, m.user_id, 'moderation',
