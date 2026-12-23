@@ -39,6 +39,7 @@ export function createAccount({ pool, clock, bookings, waitlist, storage }) {
       }
       const { rows: [u] } = await c.query('SELECT name FROM users WHERE id = $1 FOR UPDATE', [userId]);
       if ((await active(c, userId)).rowCount) fail('Только что появилась новая запись. Нажмите «Удалить» ещё раз', 409);
+      await c.query(`DELETE FROM messages WHERE about_id = $1 AND kind = 'feedback_new'`, [userId]);
       await renameInMessages(c, userId, u.name, 'Клиентка');
       await c.query(`UPDATE bookings SET client_address = '', comment = '' WHERE client_id = $1`, [userId]);
       await c.query(`UPDATE waitlist SET status = 'closed', client_address = '' WHERE client_id = $1`, [userId]);

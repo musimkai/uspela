@@ -9,7 +9,7 @@ import { booking, iso, makeClient, makeMaster, messages, reset, setup, waits } f
 const D = '2026-12-24'; const E = '2026-12-25'; // сейчас 24-е, 12:00
 const TOKEN = '1:T';
 const config = {
-  admins: [], timezone: 'Europe/Moscow', city: 'Москва', publicUrl: 'https://u.example', devLogin: true, photosInDb: true, s3: {},
+  admins: ['telegram:900'], timezone: 'Europe/Moscow', city: 'Москва', publicUrl: 'https://u.example', devLogin: true, photosInDb: true, s3: {},
   telegram: { token: TOKEN, username: 'u_bot' }, max: {},
 };
 let t; let app; let dialog; let account; const removed = [];
@@ -238,4 +238,21 @@ test('18. Мастер удаляет профиль: клиенткам нап�
   for (const table of ['users', 'masters', 'bookings', 'windows', 'photos']) {
     assert.ok(!/Соколова|Лесная|домофон|Марина|79111111111/.test(JSON.stringify((await t.pool.query(`SELECT * FROM ${table}`)).rows)), table);
   }
+});
+
+test('Обращение приходит администратору, ответ — автору, после удаления профиля следов нет', async () => {
+  const [boss, anya, other] = [await makeClient(t, 'Хозяйка'), await makeClient(t, 'Аня'), await makeClient(t, 'Вика')];
+  await t.pool.query(`INSERT INTO messenger_accounts (user_id, messenger, external_id) VALUES ($1, 'telegram', '900')`, [boss]);
+  const tok = await token(anya);
+  assert.equal((await call(tok, 'POST', '/feedback', { topic: 'toString', text: 'x' })).code, 400);
+  assert.equal((await call(tok, 'POST', '/feedback', { topic: 'complaint', text: 'Секретная жалоба' })).code, 200);
+  const [m] = await messages(t, boss);
+  assert.deepEqual([m.text, m.buttons[0].path], ['Жалоба, пишет Аня:\nСекретная жалоба', '/admin']);
+  assert.equal((await messages(t, other)).length + (await messages(t, anya)).length, 0);
+  await t.pool.query('UPDATE users SET is_admin = true WHERE id = $1', [boss]);
+  const { rows: [f] } = await t.pool.query('SELECT id FROM feedback');
+  assert.equal((await call(await token(boss), 'POST', `/admin/feedback/${f.id}`, { reply: 'Разобрались' })).code, 200);
+  assert.match((await messages(t, anya))[0].text, /Разобрались/);
+  await account.remove(anya);
+  assert.equal((await messages(t, boss)).length, 0);
 });

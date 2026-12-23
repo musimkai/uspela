@@ -9,9 +9,11 @@ import { createAuth } from './auth.js';
 import { createAdmin, createCabinet } from './cabinet.js';
 import { createCatalog } from './catalog.js';
 import { UserError, fail } from './errors.js';
+import { tx } from './db.js';
 import { createStorage } from './storage.js';
 import { dateOf } from './time.js';
 
+const TOPICS = { question: 'Вопрос', complaint: 'Жалоба', bug: 'Сообщение об ошибке', idea: 'Идея' };
 const DIST = new URL('../web/dist', import.meta.url).pathname;
 
 export async function createApp({ core, config, logger = false }) {
@@ -160,9 +162,19 @@ export async function createApp({ core, config, logger = false }) {
 
       me.get('/feedback', async ({ user }) => (await pool.query('SELECT id, topic, text, status, reply, created_at FROM feedback WHERE user_id = $1 ORDER BY id DESC LIMIT 50', [user.id])).rows);
       me.post('/feedback', { ...slow, ...consent }, async ({ user, body: b = {} }) => {
-        if (!['question', 'complaint', 'bug', 'idea'].includes(b.topic)) fail('Выберите тему');
+        if (!Object.hasOwn(TOPICS, b.topic || '')) fail('Выберите тему');
         const text = String(b.text || '').trim().slice(0, 3000) || fail('Напишите сообщение');
-        return ok(pool.query('INSERT INTO feedback (user_id, topic, text) VALUES ($1, $2, $3)', [user.id, b.topic, text]));
+        return ok(tx(pool, async (c) => {
+          await c.query('INSERT INTO feedback (user_id, topic, text) VALUES ($1, $2, $3)', [user.id, b.topic, text]);
+          // Администратора узнаём и по списку ADMINS: он мог ещё не заходить после назначения.
+          const { rows } = await c.query(
+            `SELECT id FROM users u WHERE deleted_at IS NULL AND (is_admin OR EXISTS
+               (SELECT 1 FROM messenger_accounts a WHERE a.user_id = u.id AND a.messenger || ':' || a.external_id = ANY($1)))`, [config.admins]);
+          for (const a of rows) {
+            await notify(c, a.id, 'feedback_new', `${TOPICS[b.topic]}, пишет ${user.name}:\n${text}`,
+              { aboutId: user.id, buttons: [{ text: 'Ответить', path: '/admin' }] });
+          }
+        }));
       });
 
       me.get('/messages', async ({ user }) => {
