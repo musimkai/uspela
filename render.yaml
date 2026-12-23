@@ -1,0 +1,27 @@
+# Тестовый стенд на бесплатных планах Render. Для настоящих клиенток не подходит:
+# сервер за границей, засыпает без посетителей, бесплатная база временная.
+databases:
+  - name: uspela-db
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "16"
+    databaseName: uspela
+    user: uspela
+    ipAllowList: []
+services:
+  - type: web
+    name: uspela
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: claude/gracious-franklin-dpve23
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: uspela-db, property: connectionString }
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - { key: PHOTOS_IN_DB, value: "1" }
+      - { key: DEMO, value: "1" }
+      - { key: TRUST_PROXY, value: "1" }
+# TELEGRAM_BOT_TOKEN и ADMINS добавляются вручную на странице Environment.

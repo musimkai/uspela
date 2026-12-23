@@ -5,7 +5,7 @@ export const config = {
   port: Number(env.PORT || 3000),
   host: env.HOST || '0.0.0.0',
   databaseUrl: env.DATABASE_URL || 'postgres://uspela:uspela@localhost:5432/uspela',
-  publicUrl: (env.PUBLIC_URL || 'http://localhost:3000').replace(/\/$/, ''),
+  publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || 'http://localhost:3000').replace(/\/$/, ''),
   city: env.CITY || 'Москва',
   timezone: env.CITY_TIMEZONE || 'Europe/Moscow',
   trustProxy: env.TRUST_PROXY === '1',
@@ -31,6 +31,9 @@ export const config = {
     accessKeyId: env.S3_ACCESS_KEY_ID || '',
     secretAccessKey: env.S3_SECRET_ACCESS_KEY || '',
   },
+  photosInDb: env.PHOTOS_IN_DB === '1',
+  // Тестовый стенд: придуманные мастера и предупреждение на каждой странице.
+  demo: env.DEMO === '1',
   uploadsDir: env.UPLOADS_DIR || new URL('../uploads', import.meta.url).pathname,
 };
 

@@ -6,6 +6,7 @@ import { createTelegram } from './bots/telegram.js';
 import { config } from './config.js';
 import { createCore } from './core.js';
 import { createPool, migrate } from './db.js';
+import { seedDemo } from './demo.js';
 import { createJobs } from './jobs.js';
 
 const pool = createPool(config.databaseUrl);
@@ -24,7 +25,10 @@ core.dialog = createDialog({ core, auth: app.auth, log: app.log });
 
 // Мессенджер может быть недоступен. Сайт и второй мессенджер при этом должны работать.
 const connect = (name, attempt = 0) => channels[name].start(core.dialog, routes[name], app.log).then(
-  () => app.log.info(`Бот ${name} подключён`),
+  (username) => {
+    if (username) config[name].username = username;
+    app.log.info(`Бот ${name} подключён`);
+  },
   (e) => {
     app.log.error(e, `Бот ${name} не отвечает, попробуем ещё раз`);
     setTimeout(connect, Math.min(60_000 * 2 ** attempt, 900_000), name, attempt + 1).unref();
@@ -38,6 +42,7 @@ for (const name of Object.keys(channels)) {
   routes[name] = { post: (_, h) => { handler = h; } };
 }
 
+if (config.demo) await seedDemo({ pool, config });
 await jobs.start(core.handlers);
 await app.listen({ port: config.port, host: config.host });
 for (const name of Object.keys(channels)) connect(name);

@@ -58,7 +58,7 @@ test('Telegram: вебхук, кнопки мини-приложения, пов
   const tg = createTelegram({ ...common, token: '1:T', apiUrl });
   const routes = [];
   const app = { post: (_, h) => routes.push(h) };
-  await tg.start(dialog, app, console);
+  assert.equal(await tg.start(dialog, app, console), 'uspela_bot');
   await tg.start(dialog, app, console);
   const server = Fastify();
   server.post('/w', (req, reply) => routes.at(-1)(req, reply));

@@ -12,7 +12,7 @@ import { iso, makeMaster, messages, reset, setup } from './helpers.js';
 
 const config = {
   city: 'Москва', timezone: 'Europe/Moscow', devLogin: true, admins: ['dev:админ'], trustProxy: false,
-  telegram: { token: 'T0KEN', username: 'uspela_bot' }, max: { token: '', username: '' }, s3: {}, uploadsDir: mkdtempSync(join(tmpdir(), 'uspela-')),
+  telegram: { token: 'T0KEN', username: 'uspela_bot' }, max: { token: '', username: '' }, s3: {}, photosInDb: process.env.PHOTOS_IN_DB === '1', uploadsDir: mkdtempSync(join(tmpdir(), 'uspela-')),
 };
 let t; let app; let dialog; let ip = 1;
 before(async () => {

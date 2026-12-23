@@ -289,6 +289,7 @@ function Root() {
           <Link to="/profile" className="round" aria-label="Профиль"><Icon name="user" /></Link>
         </header>
         <main className="page" key={path}>
+          {config.demo && <p className="demo">Тестовая версия. Мастера и отзывы придуманы, записи ненастоящие.</p>}
           {offers.length > 0 && path !== '/bookings' && <Link to="/bookings" className="offer-strip">Для вас держим окошко. Ответьте, пока оно ваше</Link>}
           {view}
         </main>

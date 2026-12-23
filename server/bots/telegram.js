@@ -33,6 +33,8 @@ export function createTelegram({ token, apiUrl, publicUrl, secret }) {
       const r = await dialog.start('telegram', from(ctx), ctx.match);
       await ctx.reply(r.text, markup(r.buttons));
     });
+    // Номер нужен для ADMINS: так назначают проверяющего.
+    priv.command('id', (ctx) => ctx.reply(`Ваш номер: telegram:${ctx.from.id}`));
     priv.on('callback_query:data', async (ctx) => {
       const r = await dialog.press('telegram', from(ctx), ctx.callbackQuery.data);
       await ctx.answerCallbackQuery().catch(() => {});
@@ -54,6 +56,7 @@ export function createTelegram({ token, apiUrl, publicUrl, secret }) {
         throw e;
       }
     },
+    /** Возвращает имя бота: его не нужно вписывать в настройки. */
     async start(dialog, app, log) {
       if (!ready) listen(dialog, log); // при повторном подключении обработчики уже есть
       ready = true;
@@ -66,11 +69,13 @@ export function createTelegram({ token, apiUrl, publicUrl, secret }) {
         });
         await bot.api.setWebhook(`${publicUrl}/webhook/telegram`, { secret_token: secret, allowed_updates: ['message', 'callback_query'] });
         await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Открыть', web_app: { url: publicUrl } } });
+        await bot.init();
       } else {
         await bot.api.deleteWebhook(); // если Telegram недоступен, подключение повторит index.js
         await bot.init();
         bot.start().catch((e) => log.error(e));
       }
+      return bot.botInfo.username;
     },
     stop: () => bot.stop().catch(() => {}),
   };

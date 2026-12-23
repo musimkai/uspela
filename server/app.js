@@ -17,7 +17,7 @@ export async function createApp({ core, config, logger = false }) {
   const { pool, clock, notify, waitlist, bookings } = core;
   const app = Fastify({ logger, trustProxy: config.trustProxy, bodyLimit: 256 * 1024 });
   const auth = createAuth({ pool, clock, config });
-  const storage = createStorage(config);
+  const storage = createStorage(config, pool);
   const catalog = createCatalog({ pool, clock, storage });
   const cabinet = createCabinet({ pool, clock, notify, storage, catalog, config });
   const admin = createAdmin({ pool, clock, notify });
@@ -53,6 +53,7 @@ export async function createApp({ core, config, logger = false }) {
       telegram: Boolean(config.telegram.token && config.telegram.username),
       max: Boolean(config.max.token && config.max.username),
       devLogin: config.devLogin,
+      demo: Boolean(config.demo),
       city: config.city,
       timezone: config.timezone,
       categories: (await pool.query('SELECT * FROM categories ORDER BY id')).rows,
@@ -201,14 +202,20 @@ export async function createApp({ core, config, logger = false }) {
     });
   }, { prefix: '/api' });
 
-  if (!config.s3.endpoint) {
+  if (storage.read) {
+    app.get('/uploads/:key', async (req, reply) => {
+      const body = await storage.read(req.params.key);
+      if (!body) return reply.code(404).send({ error: 'Не найдено' });
+      return reply.header('Cache-Control', 'public, max-age=31536000, immutable').type('image/webp').send(body);
+    });
+  } else if (!config.s3.endpoint) {
     await mkdir(config.uploadsDir, { recursive: true });
     await app.register(fastifyStatic, { root: config.uploadsDir, prefix: '/uploads/', index: false, immutable: true, maxAge: '365d' });
   }
   const built = existsSync(`${DIST}/index.html`);
   if (built) {
     await app.register(fastifyStatic, {
-      root: DIST, decorateReply: Boolean(config.s3.endpoint), wildcard: false, cacheControl: false,
+      root: DIST, decorateReply: Boolean(storage.read || config.s3.endpoint), wildcard: false, cacheControl: false,
       setHeaders: (res, path) => res.header('Cache-Control', path.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache'),
     });
   }
