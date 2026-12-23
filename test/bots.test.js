@@ -55,7 +55,7 @@ test('MAX: вебхук с верным секретом отвечает при
 
 test('Telegram: вебхук, кнопки мини-приложения, повторное подключение не дублирует ответы', async () => {
   calls.length = 0;
-  const tg = createTelegram({ ...common, token: '1:T', apiUrl });
+  const tg = createTelegram({ ...common, secret: 'как+у/Render==', token: '1:T', apiUrl });
   const routes = [];
   const app = { post: (_, h) => routes.push(h) };
   assert.equal(await tg.start(dialog, app, console), 'uspela_bot');
@@ -63,13 +63,18 @@ test('Telegram: вебхук, кнопки мини-приложения, пов
   const server = Fastify();
   server.post('/w', (req, reply) => routes.at(-1)(req, reply));
   const chat = { id: 9, type: 'private' }; const from = { id: 9, is_bot: false, first_name: 'Аня' };
+  const { secret_token: hook } = calls.find((c) => c.url.endsWith('/setWebhook')).body;
+  assert.match(hook, /^[A-Za-z0-9_-]{1,256}$/);
   const post = (secret) => server.inject({ method: 'POST', url: '/w', headers: { 'x-telegram-bot-api-secret-token': secret },
     payload: { update_id: 1, message: { message_id: 1, date: 1, chat, from, text: '/start', entities: [{ type: 'bot_command', offset: 0, length: 6 }] } } });
   assert.equal((await post('wrong')).statusCode, 401);
-  assert.equal((await post(common.secret)).statusCode, 200);
+  assert.equal((await post(hook)).statusCode, 200);
   const sent = calls.filter((c) => c.url.endsWith('/sendMessage'));
   assert.equal(sent.length, 1);
   assert.equal(sent[0].body.reply_markup.inline_keyboard[1][0].web_app.url, 'https://uspela.example/start/master');
+  status = 400;
+  const failed = await tg.start(dialog, app, console).catch((e) => e);
+  assert.ok(!inspect(failed, { depth: 9 }).includes(hook), 'секрет не попадает в журнал');
   status = 403;
   await assert.rejects(tg.send('9', { text: 'x' }), { kind: BLOCKED });
   status = 200;

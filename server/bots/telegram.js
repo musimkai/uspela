@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import { Bot, GrammyError, HttpError, webhookCallback } from 'grammy';
 import { safeEqual } from '../auth.js';
 import { BLOCKED, REJECTED } from '../notify.js';
 
-export function createTelegram({ token, apiUrl, publicUrl, secret }) {
+export function createTelegram({ token, apiUrl, publicUrl, secret: rawSecret }) {
+  // Telegram принимает в секрете только буквы, цифры, _ и -, а в настройках может быть любая строка.
+  const secret = createHash('sha256').update(rawSecret).digest('hex');
   const bot = new Bot(token, { client: { apiRoot: apiUrl } });
   // Внутри сетевой ошибки лежит адрес запроса вместе с токеном. В журнал он попасть не должен.
   bot.api.config.use(async (prev, ...args) => {
@@ -67,7 +70,8 @@ export function createTelegram({ token, apiUrl, publicUrl, secret }) {
           if (!safeEqual(req.headers['x-telegram-bot-api-secret-token'] || '', secret)) return reply.code(401).send();
           return handle(req, reply);
         });
-        await bot.api.setWebhook(`${publicUrl}/webhook/telegram`, { secret_token: secret, allowed_updates: ['message', 'callback_query'] });
+        await bot.api.setWebhook(`${publicUrl}/webhook/telegram`, { secret_token: secret, allowed_updates: ['message', 'callback_query'] })
+          .catch((e) => { delete e.payload; throw e; }); // в payload лежит секрет, в журнал его не пишем
         await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Открыть', web_app: { url: publicUrl } } });
         await bot.init();
       } else {
