@@ -1,9 +1,12 @@
 import '@fontsource-variable/onest';
+import '@fontsource-variable/noto-serif-display/standard-italic.css';
+import '@fontsource/great-vibes/400.css';
 import './styles.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, dayText, go, hasToken, messengerLogin, setToken, useLoad, useLocation } from './lib.js';
-import { App, Button, Field, Icon, Link, Sheet, State, Title, useApp } from './ui.jsx';
+import { Sticker } from './art.jsx';
+import { App, Button, Empty, Field, Icon, Link, Sheet, State, Title, useApp } from './ui.jsx';
 import { AllReviews, Feedback, Inbox, MasterPage, Move, MyBookings, OpenWindows, Review, Search } from './client.jsx';
 import { MasterBookings, MasterProfile, MasterServices, MasterWaitlist, MasterWindows, Setup } from './master.jsx';
 
@@ -78,10 +81,14 @@ function Welcome() {
   return (
     <main className="welcome">
       <p className="logo">Успела</p>
-      <div className="facade" aria-hidden="true"><span>10:00</span><span className="opens">12:30</span><span>15:00</span><span>17:30</span></div>
-      <h1>Окошко найдётся</h1>
+      <div className="scene" aria-hidden="true">
+        <div className="view"><span className="script">сегодня</span><b>12:30</b></div>
+        <img src="/art/arch.webp" alt="" />
+        <Sticker name="polish" className="s1" /><Sticker name="lipstick" className="s2" /><Sticker name="bow" className="s3" /><Sticker name="scissors" className="s4" /><Sticker name="heart" className="s5" />
+      </div>
+      <h1>Окошко <span className="script">найдётся</span></h1>
       <p>Запись к мастерам красоты. Если время занято, бот сам напишет, когда оно освободится.</p>
-      <button type="button" className="role" onClick={() => { setGuest(); go('/', { replace: true }); }}><b>Я клиентка</b><span>Найти мастера, посмотреть прайс и записаться</span></button>
+      <button type="button" className="role main" onClick={() => { setGuest(); go('/', { replace: true }); }}><b>Я клиентка</b><span>Найти мастера, посмотреть прайс и записаться</span></button>
       <button type="button" className="role" onClick={async () => { if (await ensure('master')) go('/master'); }}><b>Я мастер</b><span>Выложить окошки, прайс и работы</span></button>
     </main>
   );
@@ -162,10 +169,10 @@ function Admin() {
         {({ masters, feedback, stats: s }) => (
           <>
             <dl className="stats">
-              <div><dt>Окошек заполнила очередь</dt><dd>{pct(s.filled, s.freed)}</dd><small>{s.filled} из {s.freed} отменённых</small></div>
-              <div><dt>От отмены до новой записи</dt><dd>{s.median_minutes == null ? 'нет данных' : `${s.median_minutes} мин`}</dd><small>медиана</small></div>
-              <div><dt>Неявки</dt><dd>{pct(s.no_shows, s.visits)}</dd><small>{s.no_shows} из {s.visits} визитов</small></div>
-              <div><dt>Окошки на второй месяц</dt><dd>{s.masters_second_month}</dd><small>всего мастеров: {s.masters}</small></div>
+              <div><dt>Окошек заполнила очередь</dt><dd>{pct(s.filled, s.freed)}</dd><dd className="muted">{s.filled} из {s.freed} отменённых</dd></div>
+              <div><dt>От отмены до новой записи</dt><dd>{s.median_minutes == null ? 'нет данных' : `${s.median_minutes} мин`}</dd><dd className="muted">медиана</dd></div>
+              <div><dt>Неявки</dt><dd>{pct(s.no_shows, s.visits)}</dd><dd className="muted">{s.no_shows} из {s.visits} визитов</dd></div>
+              <div><dt>Окошки на второй месяц</dt><dd>{s.masters_second_month}</dd><dd className="muted">всего мастеров: {s.masters}</dd></div>
             </dl>
             <h2>Мастера</h2>
             <ul className="past-list">{masters.map((m) => <li key={m.id}><span><Link to={`/m/${m.id}`}>{m.firstName} {m.lastName}</Link><small>{PAGE[m.status]}{m.reason && `: ${m.reason}`}</small></span><span className="row">{m.status === 'hidden' ? <Button onClick={() => send(`/admin/masters/${m.id}`, { status: 'published' })}>Вернуть</Button> : <Button kind="quiet" onClick={() => setReject(m)}>Скрыть</Button>}</span></li>)}</ul>
@@ -201,7 +208,7 @@ const match = (routes, path) => { for (const [re, view] of routes) { const m = r
 
 function Gate({ role, text }) {
   const { ensure } = useApp();
-  return <div className="note"><p>{text}</p><Button onClick={() => ensure(role)}>{role ? 'Стать мастером' : 'Войти'}</Button></div>;
+  return <Empty art={role ? 'scissors' : 'heart'}><p>{text}</p><Button onClick={() => ensure(role)}>{role ? 'Стать мастером' : 'Войти'}</Button></Empty>;
 }
 
 function Root() {
@@ -279,7 +286,7 @@ function Root() {
     const view = match(ROUTES, path)
       || (match(PRIVATE, path) && (me ? match(PRIVATE, path) : <Gate text="Войдите, чтобы увидеть этот раздел." />))
       || (match(MASTER, path) && (isMaster ? match(MASTER, path) : <Gate role="master" text="Это кабинет мастера." />))
-      || <div className="note"><p>Такой страницы нет.</p><Button onClick={() => go('/')}>На главную</Button></div>;
+      || <Empty><p>Такой страницы нет.</p><Button onClick={() => go('/')}>На главную</Button></Empty>;
     body = (
       <>
         <header className="top">
@@ -287,10 +294,10 @@ function Root() {
           {isMaster && <Link to={inMaster ? '/' : '/master'} className="switch">{inMaster ? 'Каталог' : 'Кабинет'}</Link>}
           <Link to="/inbox" className="round" aria-label={`Сообщения${me?.unread ? `, новых: ${me.unread}` : ''}`}><Icon name="bell" />{me?.unread > 0 && <i>{me.unread > 9 ? '9+' : me.unread}</i>}</Link>
           <Link to="/profile" className="round" aria-label="Профиль"><Icon name="user" /></Link>
+          {config.demo && <p className="demo">Тестовая версия, мастера придуманы</p>}
         </header>
         <main className="page" key={path}>
-          {config.demo && <p className="demo">Тестовая версия. Мастера и отзывы придуманы, записи ненастоящие.</p>}
-          {offers.length > 0 && path !== '/bookings' && <Link to="/bookings" className="offer-strip">Для вас держим окошко. Ответьте, пока оно ваше</Link>}
+          {offers.length > 0 && path !== '/bookings' && <Link to="/bookings" className="offer-strip"><img src="/art/envelope.webp" alt="" /><span>Вам письмо: держим для вас окошко. Ответьте, пока оно ваше</span></Link>}
           {view}
         </main>
         <nav className="tabs" aria-label="Разделы">{tabs.map(([to, icon, text]) => <Link key={to} to={to} aria-current={path === to ? 'page' : undefined}><Icon name={icon} /><span>{text}</span></Link>)}</nav>

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { Sticker } from './art.jsx';
 import { addDays, dayText, go, weekday } from './lib.js';
 
 export const App = createContext(null);
@@ -45,9 +46,11 @@ export function Button({ onClick, children, kind = 'primary', disabled, ...rest 
 export function State({ load, empty, children }) {
   if (load.error) return <div className="note"><p>{load.error.message}</p><Button kind="quiet" onClick={load.reload}>Загрузить ещё раз</Button></div>;
   if (!load.data) return <div className="loading" role="status" aria-label="Загружаем"><i /><i /><i /></div>;
-  if (empty && Array.isArray(load.data) && !load.data.length) return <div className="note">{empty}</div>;
+  if (empty && Array.isArray(load.data) && !load.data.length) return <Empty>{empty}</Empty>;
   return children(load.data);
 }
+
+export const Empty = ({ children, art = 'mirror' }) => <div className="note empty"><Sticker name={art} /><div>{children}</div></div>;
 
 export function Sheet({ title, onClose, children }) {
   const ref = useRef(null);
@@ -81,6 +84,11 @@ export const Title = ({ children, to, sub }) => (
     {to && <Link to={to} className="round" aria-label="Назад"><Icon name="back" /></Link>}
     <div><h1>{children}</h1>{sub && <p>{sub}</p>}</div>
   </div>
+);
+
+/** Розовое или тёмное начало раздела. script — строка рукописным шрифтом. */
+export const Hero = ({ children, script, sub, art, dark, after }) => (
+  <div className={`hero ${dark ? 'dark' : ''}`}><h1>{children}{script && <> <span className="script">{script}</span></>}</h1>{sub && <p>{sub}</p>}{art && <Sticker name={art} />}{after}</div>
 );
 
 /** Месяц. mark(iso) возвращает { className, note, disabled }. */

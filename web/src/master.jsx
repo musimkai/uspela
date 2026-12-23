@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { PART, addDays, api, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, weekday } from './lib.js';
-import { Button, Calendar, Choice, Field, Link, Sheet, State, Title, useApp } from './ui.jsx';
+import { Sign } from './art.jsx';
+import { Button, Calendar, Choice, Empty, Field, Link, Sheet, State, Title, useApp } from './ui.jsx';
 
 const useCabinet = () => useLoad('/master');
 const ZONES = [['Europe/Kaliningrad', 'Калининград (МСК−1)'], ['Europe/Moscow', 'Москва'], ['Europe/Samara', 'Самара (МСК+1)'], ['Asia/Yekaterinburg', 'Екатеринбург (МСК+2)'], ['Asia/Omsk', 'Омск (МСК+3)'], ['Asia/Novosibirsk', 'Новосибирск (МСК+4)'], ['Asia/Irkutsk', 'Иркутск (МСК+5)'], ['Asia/Yakutsk', 'Якутск (МСК+6)'], ['Asia/Vladivostok', 'Владивосток (МСК+7)'], ['Asia/Magadan', 'Магадан (МСК+8)'], ['Asia/Kamchatka', 'Камчатка (МСК+9)']];
@@ -204,6 +205,27 @@ function StatusNote({ m, onChange }) {
 }
 
 // ---------- записи ----------
+const minutesOf = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+const hhmmOf = (n) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+/** Час всегда одной высоты: двухчасовой визит вдвое выше часового. Пустое время длиннее двух часов сжимаем, чтобы не листать. */
+const tall = (minutes) => Math.max(46, Math.min(minutes, 300) * 1.1);
+/** Записи дня вместе со свободными промежутками между ними. */
+function ribbon(visits, windows, tz, isToday) {
+  const now = isToday ? minutesOf(time(new Date(), tz)) : 0;
+  const taken = visits.map((b) => { const from = minutesOf(time(b.starts_at, tz)); return [from, from + (Date.parse(b.ends_at) - Date.parse(b.starts_at)) / 6e4]; });
+  const gaps = [];
+  for (const [a, b] of windows || []) {
+    let from = Math.max(minutesOf(a), now);
+    for (const [x, y] of [...taken, [minutesOf(b), minutesOf(b)]]) {
+      if (y < from) continue;
+      const to = Math.min(x, minutesOf(b));
+      if (to - from >= 15) gaps.push({ gap: true, from, to });
+      from = Math.max(from, y);
+    }
+  }
+  return [...visits.map((b, i) => [taken[i][0], b]), ...gaps.map((g) => [g.from, g])].sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+}
+
 const KIND = { waitlist: 'из листа ожидания', manual: 'внесли вы' };
 export function MasterBookings() {
   const { toast } = useApp();
@@ -211,6 +233,7 @@ export function MasterBookings() {
   const m = cab.data;
   const [past, setPast] = useState(false);
   const load = useLoad(m && (past ? `/master/bookings?from=${addDays(m.today, -30)}&to=${addDays(m.today, -1)}` : `/master/bookings?from=${m.today}&to=${addDays(m.today, 61)}`));
+  const windows = useLoad(m && !past && `/master/windows?from=${m.today}&to=${addDays(m.today, 61)}`);
   const [manual, setManual] = useState(false);
   const [cancel, setCancel] = useState(null);
   useEffect(() => { if (m && m.status === 'draft' && m.missing.profile) go('/master/setup', { replace: true }); }, [m]);
@@ -219,7 +242,7 @@ export function MasterBookings() {
     <State load={cab}>
       {() => (
         <>
-          <Title>Записи</Title>
+          <div className="cabinet-head"><Title>Записи</Title><Sign status={m.status} /></div>
           <StatusNote m={m} onChange={cab.set} />
           <div className="row between"><Choice label="Период" value={past} onChange={setPast} options={[[false, 'Предстоящие'], [true, 'Прошлые']]} />{m.services.length > 0 && <Button kind="quiet" onClick={() => setManual(true)}>Внести запись</Button>}</div>
           <State load={load} empty={<p>{past ? 'За последний месяц визитов не было.' : 'Записей пока нет. Клиентку, которая позвонила или написала вам лично, можно внести самой.'}</p>}>
@@ -228,27 +251,30 @@ export function MasterBookings() {
               if (past) days.reverse();
               return days.map((d) => (
                 <section key={d} className="day-block">
-                  <h2>{relativeDay(d, m.today) ? `${relativeDay(d, m.today)}, ` : ''}{dayText(d, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
-                  {list.filter((b) => dayOf(b.starts_at, m.timezone) === d).map((b) => {
+                  <h2>{relativeDay(d, m.today) ? `${relativeDay(d, m.today)}, ${dayText(d, { day: 'numeric', month: 'long' })}` : dayText(d, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
+                  <div className="ribbon">
+                  {ribbon(list.filter((b) => dayOf(b.starts_at, m.timezone) === d), windows.data?.[d], m.timezone, d === m.today).map((b) => {
+                    if (b.gap) return <article key={`gap${b.from}`} className="visit gap"><div className="visit-time"><b>{hhmmOf(b.from)}</b></div><div className="visit-body" style={{ minHeight: tall(Math.min(b.to - b.from, 120)) }}>Свободно {duration(b.to - b.from)}</div></article>;
                     const started = Date.parse(b.starts_at) <= Date.now();
                     return (
-                      <article key={b.id} className="visit">
+                      <article key={b.id} className={`visit ${Date.parse(b.ends_at) <= Date.now() ? 'ended' : ''}`}>
                         <div className="visit-time"><b>{time(b.starts_at, m.timezone)}</b><span>{time(b.ends_at, m.timezone)}</span></div>
-                        <div>
-                          <p><b>{b.client}</b>{b.phone && <>, <a href={`tel:+${b.phone.replace(/\D/g, '')}`}>{b.phone.length === 11 ? `+${b.phone}` : b.phone}</a></>}</p>
+                        <div className="visit-body" style={{ minHeight: tall((Date.parse(b.ends_at) - Date.parse(b.starts_at)) / 6e4) }}>
+                          <p><b className="who-name">{b.client}</b>{b.phone && <>, <a href={`tel:+${b.phone.replace(/\D/g, '')}`}>{b.phone.length === 11 ? `+${b.phone}` : b.phone}</a></>}</p>
                           <p>{b.services}, {rub(b.total)}</p>
                           {b.client_address && <p className="muted">{b.client_address}</p>}
                           {b.comment && <p className="muted">«{b.comment}»</p>}
                           <p className="muted">{[KIND[b.source], b.client_confirmed_at && 'подтвердила визит', b.status === 'no_show' && 'не пришла', b.no_show_disputed_at && 'пишет, что была на визите'].filter(Boolean).join(', ')}</p>
                           <div className="row">
                             {b.status === 'pending' && !started && <><Button onClick={() => act(b, 'approve')}>Подтвердить</Button><Button kind="quiet" onClick={() => act(b, 'cancel', { closeTime: false })}>Отказать</Button></>}
-                            {b.status === 'booked' && !started && <Button kind="danger" onClick={() => setCancel(b)}>Отменить</Button>}
+                            {b.status === 'booked' && !started && <Button kind="text" onClick={() => setCancel(b)}>Отменить</Button>}
                             {started && ['booked', 'done'].includes(b.status) && !b.no_show_disputed_at && Date.now() - Date.parse(b.ends_at) < 864e5 && <Button kind="quiet" onClick={async () => { await act(b, 'no-show'); toast('Отметили неявку'); }}>Не пришла</Button>}
                           </div>
                         </div>
                       </article>
                     );
                   })}
+                  </div>
                 </section>
               ));
             }}

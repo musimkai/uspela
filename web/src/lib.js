@@ -64,12 +64,14 @@ export function useLocation() {
 export function messengerLogin() {
   const p = new URLSearchParams(window.location.hash.slice(1));
   if (p.get('tgWebAppData')) {
-    const post = (event) => {
-      if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent(event, '{}');
-      else if (window.parent !== window) window.parent.postMessage(JSON.stringify({ eventType: event, eventData: {} }), '*');
+    const post = (event, data = {}) => {
+      if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent(event, JSON.stringify(data));
+      else if (window.parent !== window) window.parent.postMessage(JSON.stringify({ eventType: event, eventData: data }), '*');
     };
     post('web_app_ready');
     post('web_app_expand');
+    // Рама Telegram в цвет шапки.
+    for (const e of ['web_app_set_header_color', 'web_app_set_background_color', 'web_app_set_bottom_bar_color']) post(e, { color: '#2b1512' });
     return { messenger: 'telegram', initData: p.get('tgWebAppData') };
   }
   if (p.get('WebAppData')) {
@@ -101,7 +103,7 @@ const fmt = (d, tz, o) => new Intl.DateTimeFormat('ru-RU', { timeZone: tz, ...o 
 export const time = (d, tz) => fmt(d, tz, { hour: '2-digit', minute: '2-digit' });
 export const dayOf = (d, tz) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date(d));
 export const dayText = (iso, o = { weekday: 'short', day: 'numeric', month: 'long' }) => fmt(`${iso}T12:00:00Z`, 'UTC', o);
-export const moment = (d, tz) => `${dayText(dayOf(d, tz))} в ${time(d, tz)}`;
+export const moment = (d, tz) => `${dayText(dayOf(d, tz))} в\u00a0${time(d, tz)}`;
 export const addDays = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 export const weekday = (iso) => (new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7; // 0 — понедельник
 export const PLACE = { salon: 'В салоне', home: 'Дома у мастера', visit: 'С выездом' };

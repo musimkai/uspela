@@ -2,13 +2,20 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   PART, PLACE, addDays, api, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, useLocation,
 } from './lib.js';
-import { Button, Calendar, Choice, Field, Icon, Link, Rating, Sheet, State, Title, useApp } from './ui.jsx';
-
-export const Photo = ({ src, name }) => (src
-  ? <img className="photo" src={src} alt="" loading="lazy" />
-  : <span className="photo blank" aria-hidden="true">{name.slice(0, 1)}</span>);
+import { CategoryArt, Cover, Seal, Sticker } from './art.jsx';
+import { Button, Calendar, Choice, Empty, Field, Hero, Icon, Link, Rating, Sheet, State, Title, useApp } from './ui.jsx';
 
 export const placeText = (m) => [PLACE[m.placeType], m.salon && `«${m.salon}»`, m.address || m.city].filter(Boolean).join(', ');
+
+/** Вид услуги выбирают наклейкой; повторное нажатие снимает выбор. */
+function Kinds({ value, onChange }) {
+  const { config } = useApp();
+  return (
+    <div className="kinds" role="group" aria-label="Вид услуги">
+      {config.categories.map((c) => { const on = String(c.id) === value; return <button key={c.id} type="button" aria-pressed={on} onClick={() => onChange(on ? '' : String(c.id))}><CategoryArt id={c.id} />{c.name}</button>; })}
+    </div>
+  );
+}
 
 // ---------- Записаться ----------
 export function Search() {
@@ -26,9 +33,8 @@ export function Search() {
   const load = useLoad(`/masters?${new URLSearchParams({ q: query.get('q') || '', category, place })}`);
   return (
     <>
-      <Title>К кому вас записать?</Title>
-      <label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Имя, фамилия или услуга" aria-label="Поиск мастера или услуги" /></label>
-      <Choice label="Услуга" value={category} onChange={(v) => update({ category: v })} options={[['', 'Все услуги'], ...config.categories.map((c) => [String(c.id), c.name])]} />
+      <Hero script="записать?" art="polish" after={<label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Имя, фамилия или услуга" aria-label="Поиск мастера или услуги" /></label>}>К кому вас</Hero>
+      <Kinds value={category} onChange={(v) => update({ category: v })} />
       <Choice label="Где" value={place} onChange={(v) => update({ place: v })} options={[['', 'Где угодно'], ['salon', 'В салоне'], ['home', 'Дома'], ['visit', 'С выездом']]} />
       <State load={load} empty={<><p>Никого не нашли. Попробуйте другое слово или уберите фильтры.</p>{(q || category || place) && <Button kind="quiet" onClick={() => { setQ(''); go('/'); }}>Сбросить фильтры</Button>}</>}>
         {(list) => (
@@ -36,7 +42,7 @@ export function Search() {
             {list.map((m) => (
               <li key={m.id}>
                 <Link to={`/m/${m.id}`}>
-                  <Photo src={m.photos[0]?.small} name={m.firstName} />
+                  <Cover src={m.photos[0]?.small} name={m.firstName} />
                   <div>
                     <h2>{m.firstName} {m.lastName}</h2>
                     <p>{[...new Set(m.services.map((s) => config.categories.find((c) => c.id === s.categoryId)?.name))].join(', ')}</p>
@@ -61,8 +67,8 @@ export function OpenWindows() {
   const today = dayOf(new Date(), config.timezone);
   return (
     <>
-      <Title sub="На две недели вперёд">Свободные окошки</Title>
-      <Choice label="Услуга" value={category} onChange={setCategory} options={[['', 'Все услуги'], ...config.categories.map((c) => [String(c.id), c.name])]} />
+      <Hero dark script="окошки" sub="На две недели вперёд. Нажмите на время, чтобы записаться" art="mirror">Свободные</Hero>
+      <Kinds value={category} onChange={setCategory} />
       <State load={load} empty={<p>Свободных окошек пока нет. Откройте страницу мастера и встаньте в лист ожидания: напишем, когда время освободится.</p>}>
         {(days) => days.map((d) => (
           <section key={d.date} className="day-block">
@@ -232,7 +238,7 @@ export const Reviews = ({ list, withMaster }) => (
 );
 export function AllReviews() {
   const load = useLoad('/reviews');
-  return <><Title sub="Их оставляют только после визита">Отзывы</Title><State load={load} empty={<p>Отзывов пока нет. Первый можно оставить после визита, в «Моих записях».</p>}>{(l) => <Reviews list={l} withMaster />}</State></>;
+  return <><Hero script="после визита" art="heart">Отзывы</Hero><State load={load} empty={<p>Отзывов пока нет. Первый можно оставить после визита, в «Моих записях».</p>}>{(l) => <Reviews list={l} withMaster />}</State></>;
 }
 
 // ---------- Мои записи ----------
@@ -243,9 +249,12 @@ export function Offer({ offer, onDone }) {
   const s = Math.max(0, Math.round(left / 1000));
   return (
     <section className="offer">
+      <div className="letter">
+      <img src="/art/seal.webp" alt="" />
+      <p className="script">Освободилось окошко</p>
       <p className="offer-time">{moment(offer.starts_at, offer.timezone)}</p>
-      <p>Освободилось окошко. {offer.master}, {offer.services}, {rub(offer.total)}</p>
-      <p role="timer"><b>{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</b> держим для вас</p>
+      <p>{offer.master}, {offer.services}, {rub(offer.total)}</p>
+      <p role="timer" className="timer"><b>{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</b> держим для вас</p>
       <div className="row">
         <Button onClick={async () => {
           const r = await api(`/offers/${offer.id}/accept`, { method: 'POST' });
@@ -253,6 +262,7 @@ export function Offer({ offer, onDone }) {
           onDone();
         }}>Беру</Button>
         <Button kind="quiet" onClick={async () => { toast((await api(`/offers/${offer.id}/decline`, { method: 'POST' })).text); onDone(); }}>Не подходит</Button>
+      </div>
       </div>
     </section>
   );
@@ -275,17 +285,18 @@ export function MyBookings() {
           const past = all.filter((b) => !['booked', 'pending'].includes(b.status));
           return (
             <>
-              {!next.length && <div className="note"><p>Предстоящих записей нет.</p><Button onClick={() => go('/')}>Выбрать мастера</Button></div>}
+              {!next.length && <Empty art="bow"><p>Предстоящих записей нет.</p><Button onClick={() => go('/')}>Выбрать мастера</Button></Empty>}
               {next.map((b) => (
-                <article key={b.id} className="ticket">
+                <article key={b.id} className={`ticket ${b.client_confirmed_at ? 'sealed' : ''}`}>
+                  {b.client_confirmed_at && <Seal>Вы придёте</Seal>}
                   <p className="big">{moment(b.starts_at, b.timezone)}</p>
                   {b.status === 'pending' && <p className="badge">{STATUS.pending}</p>}
                   <p><Link to={`/m/${b.master_id}`}>{b.master}</Link><br />{b.services}, {rub(b.total)}</p>
                   <p className="muted">{b.place_type === 'visit' ? `Мастер приедет: ${b.client_address}` : [b.salon && `«${b.salon}»`, b.city, b.address, b.address_private].filter(Boolean).join(', ')}{b.directions && <><br />Как найти: {b.directions}</>}</p>
                   <div className="row">
-                    {b.status === 'booked' && (b.client_confirmed_at ? <span className="badge">Вы придёте</span> : <Button kind="quiet" onClick={async () => { await api(`/bookings/${b.id}/confirm`, { method: 'POST' }); toast('Отлично, ждём вас'); again(); }}>Приду</Button>)}
-                    {b.status === 'booked' && <Button kind="quiet" onClick={() => go(`/bookings/${b.id}/move`)}>Перенести</Button>}
-                    <Button kind="danger" onClick={() => setCancel(b)}>Отменить</Button>
+                    {b.status === 'booked' && !b.client_confirmed_at && <Button onClick={async () => { await api(`/bookings/${b.id}/confirm`, { method: 'POST' }); toast('Отлично, ждём вас'); again(); }}>Приду</Button>}
+                    {b.status === 'booked' && <Button kind="text" onClick={() => go(`/bookings/${b.id}/move`)}>Перенести</Button>}
+                    <Button kind="text" onClick={() => setCancel(b)}>Отменить</Button>
                   </div>
                 </article>
               ))}
@@ -362,7 +373,7 @@ export function Review({ id }) {
       {(b) => (b.missing || b.status !== 'done' || b.rating ? <Missing /> : (
         <>
           <Title to="/bookings" sub={`${b.master}, ${b.services}`}>Как прошёл визит?</Title>
-          <div className="rate" role="radiogroup" aria-label="Оценка">{[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" role="radio" aria-checked={n === rating} aria-label={`${n} из 5`} className={n <= rating ? 'on' : ''} onClick={() => setRating(n)}>★</button>)}</div>
+          <div className="rate" role="radiogroup" aria-label="Оценка">{[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" role="radio" aria-checked={n === rating} aria-label={`${n} из 5`} className={n <= rating ? 'on' : ''} onClick={() => setRating(n)}><Sticker name="heart" halo={false} /></button>)}</div>
           <Field label="Что понравилось или нет"><textarea rows="5" maxLength="1500" value={text} onChange={(e) => setText(e.target.value)} /></Field>
           <Button disabled={!rating} onClick={async () => { await api('/reviews', { method: 'POST', body: { bookingId: b.id, rating, text } }); toast('Спасибо за отзыв'); go('/bookings'); }}>Отправить отзыв</Button>
         </>

@@ -6,7 +6,7 @@ import { createTelegram } from './bots/telegram.js';
 import { config } from './config.js';
 import { createCore } from './core.js';
 import { createPool, migrate } from './db.js';
-import { seedDemo } from './demo.js';
+import { refreshDemoArt, seedDemo } from './demo.js';
 import { createJobs } from './jobs.js';
 
 const pool = createPool(config.databaseUrl);
@@ -42,7 +42,7 @@ for (const name of Object.keys(channels)) {
   routes[name] = { post: (_, h) => { handler = h; } };
 }
 
-if (config.demo) await seedDemo({ pool, config });
+if (config.demo && !(await seedDemo({ pool, config }))) await refreshDemoArt({ pool, config });
 await jobs.start(core.handlers);
 await app.listen({ port: config.port, host: config.host });
 for (const name of Object.keys(channels)) connect(name);
