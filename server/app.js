@@ -73,7 +73,9 @@ export async function createApp({ core, config, logger = false }) {
     api.get('/masters/:id/days', async (req) => catalog.days(id(req), req.query, req.user));
     api.get('/masters/:id/slots', async (req) => catalog.slots(id(req), req.query, req.user));
     api.get('/open-windows', async (req) => catalog.openWindows(req.query));
-    api.get('/reviews', async () => catalog.reviewsOf(null));
+    api.get('/reviews', async () => catalog.reviewed());
+    api.get('/masters/:id/reviews', async (req) => catalog.masterReviews(id(req), req.user));
+    api.get('/masters/:id/windows', async (req) => catalog.windowsOf(id(req), req.query, req.user));
 
     api.register(async (me) => {
       me.addHook('preHandler', async (req) => { if (!req.user) fail('Сначала войдите', 401); });

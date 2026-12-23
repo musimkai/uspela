@@ -42,7 +42,7 @@ test('12. Срок записи: сначала 2 часа, мастер мож�
   const c = await makeClient(t, 'Аня');
   assert.deepEqual(await starts(m, D), ['14:00', '14:30', '15:00']);
   await assert.rejects(book(c, m, D, '13:30'), /уже поздно/);
-  assert.equal((await get('/open-windows'))[0].items[0].starts.length, 3);
+  assert.equal((await get(`/masters/${m.id}/windows?service=${m.short}`)).days[0].starts.length, 3);
   assert.equal((await get(`/masters/${m.id}/days?services=${m.short}`))[D].count, 3);
   await rules(m, 0, 0);
   assert.equal((await starts(m, D))[0], '12:30');

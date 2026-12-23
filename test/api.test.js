@@ -110,7 +110,11 @@ test('Мастер проходит анкету, публикуется сра�
   assert.ok(!JSON.stringify([pub, (await call('GET', '/masters?q=вера маник')).body, (await call('GET', '/open-windows')).body]).includes('кв. 17'));
   assert.equal((await call('GET', '/masters?q=вера маник')).body.length, 1);
   assert.equal((await call('GET', '/masters?q=стрижка')).body.length, 0);
-  assert.equal((await call('GET', '/open-windows?category=1')).body[0].items[0].starts.length, 7);
+  const [open] = (await call('GET', '/open-windows?category=1')).body;
+  assert.deepEqual([open.id, open.crafts, open.starts], [id, ['Маникюр'], undefined], 'в списке только мастер, время отдельно');
+  assert.equal((await call('GET', `/masters/${id}/windows?service=${open.services[0].id}`)).body.days[0].starts.length, 7);
+  assert.equal((await call('GET', '/open-windows?category=5')).body.length, 0);
+  assert.equal((await call('GET', '/reviews')).body.length, 0, 'без отзывов мастера в списке нет');
 
   const svc = pub.services[0].id;
   assert.equal((await call('GET', `/masters/${id}/days?services=${svc}`)).body['2026-12-25'].state, 'free');
@@ -137,6 +141,9 @@ test('Чужой человек не может оставить отзыв ил
   assert.equal((await review(anya)).status, 200);
   assert.equal((await review(anya)).status, 409, 'один отзыв на визит');
   assert.equal((await call('GET', `/masters/${m.id}`)).body.rating, 5);
+  const list = (await call('GET', '/reviews')).body.filter((x) => x.id === m.id);
+  assert.deepEqual([list.length, list[0].rating, list[0].reviewsCount], [1, 5, 1]);
+  assert.deepEqual((await call('GET', `/masters/${m.id}/reviews`)).body.map((x) => [x.author, x.text]), [['Аня', 'Хорошо']]);
 });
 
 test('Без входа личные разделы закрыты, клиентка не попадает в кабинет мастера', async () => {

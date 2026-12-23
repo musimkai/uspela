@@ -103,27 +103,51 @@ export function createCatalog({ pool, clock, storage }) {
     return { minutes: services.minutes, total: services.total, starts };
   }
 
-  /** Свободные окошки всех мастеров на две недели, сгруппированные по дням. */
+  /** Чем занимается мастер: виды услуг без повторов. */
+  async function crafts() {
+    const names = new Map((await pool.query('SELECT id, name FROM categories')).rows.map((c) => [c.id, c.name]));
+    return (services) => [...new Set(services.map((s) => names.get(s.categoryId)))];
+  }
+
+  /** Мастера, у которых есть время в ближайшие две недели. Само время отдаёт windowsOf. */
   async function openWindows({ category }) {
     const list = await masters({ category });
     const now = clock();
-    const { windows, busy } = await loadRanges(pool, list.map((m) => m.id), now, new Date(+now + 14 * DAY));
+    const ids = list.map((m) => m.id);
+    const { windows, busy } = await loadRanges(pool, ids, now, new Date(+now + 14 * DAY));
     const w = group(windows, 'master');
     const b = group(busy, 'master');
-    const freed = group(await loadFreed(pool, list.map((m) => m.id), now), 'master');
-    const result = {};
+    const freed = group(await loadFreed(pool, ids, now), 'master');
+    const craft = await crafts();
+    const result = [];
     for (const m of list) {
-      const services = m.services.filter((s) => !Number(category) || s.categoryId === Number(category));
-      if (!services.length) continue;
-      const shortest = services.reduce((a, s) => (s.minutes < a.minutes ? s : a));
-      const starts = openStarts(subtract(merge(w.get(m.id) || []), b.get(m.id) || []), shortest.minutes, now, m.leadMinutes, freed.get(m.id));
-      for (const [date, times] of group(starts.map((s) => ({ date: dateOf(s, m.timezone), s })), 'date')) {
-        const { photos, about, services: _, ...brief } = m;
-        (result[date] ??= []).push({ master: { ...brief, photo: photos[0]?.small }, service: shortest, starts: times.map((t) => t.s) });
-      }
+      const free = subtract(merge(w.get(m.id) || []), b.get(m.id) || []);
+      // Показываем только услуги, на которые время действительно есть.
+      const services = m.services.filter((s) => (!Number(category) || s.categoryId === Number(category))
+        && openStarts(free, s.minutes, now, m.leadMinutes, freed.get(m.id)).length);
+      services.sort((a, b) => a.price - b.price);
+      if (services.length) result.push({ id: m.id, firstName: m.firstName, lastName: m.lastName, crafts: craft(services), services });
     }
-    return Object.keys(result).sort().map((date) => ({ date, items: result[date] }));
+    return result;
   }
 
-  return { masters, master, days, slots, openWindows, reviewsOf, photo };
+  /** Свободное время одного мастера на две недели для выбранной услуги, по дням. */
+  async function windowsOf(id, { service }, viewer) {
+    const m = await findMaster(id, viewer);
+    const { minutes } = await pickServices(pool, m.user_id, [service]);
+    const now = clock();
+    const starts = await startsFor(pool, m, [now, new Date(+now + 14 * DAY)], minutes, now);
+    const days = group(starts.map((s) => ({ date: dateOf(s, m.timezone), s })), 'date');
+    return { timezone: m.timezone, today: dateOf(now, m.timezone), days: [...days].map(([date, list]) => ({ date, starts: list.map((x) => x.s) })) };
+  }
+
+  /** Мастера, о которых уже есть отзывы. */
+  async function reviewed() {
+    const craft = await crafts();
+    return (await masters({})).filter((m) => m.reviewsCount > 0)
+      .map((m) => ({ id: m.id, firstName: m.firstName, lastName: m.lastName, crafts: craft(m.services), rating: m.rating, reviewsCount: m.reviewsCount }));
+  }
+  const masterReviews = async (id, viewer) => reviewsOf((await findMaster(id, viewer)).user_id);
+
+  return { masters, master, days, slots, openWindows, windowsOf, reviewed, masterReviews, photo };
 }

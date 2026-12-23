@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { Sticker } from './art.jsx';
 import { addDays, dayText, go, weekday } from './lib.js';
 
@@ -48,6 +48,20 @@ export function State({ load, empty, children }) {
   if (!load.data) return <div className="loading" role="status" aria-label="Загружаем"><i /><i /><i /></div>;
   if (empty && Array.isArray(load.data) && !load.data.length) return <Empty>{empty}</Empty>;
   return children(load.data);
+}
+
+/** Строка мастера, которая раскрывается нажатием и закрывается вторым. Содержимое загружается при открытии. */
+export function Fold({ name, about, side, children }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <li className="fold">
+      <h2><button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        <span><b>{name}</b><small>{about}</small></span><span className="side">{side}</span><Icon name="back" />
+      </button></h2>
+      <div id={id} className="fold-body" hidden={!open}>{open && children}</div>
+    </li>
+  );
 }
 
 export const Empty = ({ children, art = 'mirror' }) => <div className="note empty"><Sticker name={art} /><div>{children}</div></div>;

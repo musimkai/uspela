@@ -3,7 +3,7 @@ import {
   PLACE, WAIT_DAYS, addDays, api, clockText, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, useLocation, waitText,
 } from './lib.js';
 import { CategoryArt, Cover, Seal, Sticker } from './art.jsx';
-import { Button, Calendar, Choice, Empty, Field, Hero, Icon, Link, Rating, Sheet, State, Title, useApp } from './ui.jsx';
+import { Button, Calendar, Choice, Empty, Field, Fold, Hero, Icon, Link, Rating, Sheet, State, Title, useApp } from './ui.jsx';
 
 export const placeText = (m) => [PLACE[m.placeType], m.salon && `«${m.salon}»`, m.address || m.city].filter(Boolean).join(', ');
 
@@ -60,31 +60,57 @@ export function Search() {
 }
 
 // ---------- Свободные окошки ----------
+const craftText = (list) => list.map((c, i) => (i ? c.toLowerCase() : c)).join(', ');
+
 export function OpenWindows() {
-  const { config } = useApp();
   const [category, setCategory] = useState('');
   const load = useLoad(`/open-windows?category=${category}`);
-  const today = dayOf(new Date(), config.timezone);
   return (
     <>
-      <Hero dark script="окошки" sub="На две недели вперёд. Нажмите на время, чтобы записаться" art="mirror">Свободные</Hero>
+      <Hero dark script="окошки" sub="На две недели вперёд. Нажмите на мастера, чтобы увидеть время" art="mirror">Свободные</Hero>
       <Kinds value={category} onChange={setCategory} />
       <State load={load} empty={<p>Свободных окошек пока нет. Откройте страницу мастера и встаньте в лист ожидания: напишем, когда время освободится.</p>}>
-        {(days) => days.map((d) => (
-          <section key={d.date} className="day-block">
-            <h2>{relativeDay(d.date, today) ? `${relativeDay(d.date, today)}, ${dayText(d.date, { day: 'numeric', month: 'long' })}` : dayText(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
-            {d.items.map(({ master: m, service, starts }) => (
-              <article key={m.id}>
-                <Link to={`/m/${m.id}?services=${service.id}&date=${d.date}`} className="who"><b>{m.firstName} {m.lastName}</b><span className="muted">{service.name}, {duration(service.minutes)}, {rub(service.price)}</span></Link>
-                <div className="panes">
-                  {starts.slice(0, 7).map((s) => <Link key={s} className="pane lit" to={`/m/${m.id}?services=${service.id}&date=${d.date}&at=${encodeURIComponent(s)}`}>{time(s, m.timezone)}</Link>)}
-                  {starts.length > 7 && <Link className="pane more" to={`/m/${m.id}?services=${service.id}&date=${d.date}`} aria-label={`Ещё ${starts.length - 7}`}>+{starts.length - 7}</Link>}
-                </div>
-              </article>
-            ))}
-          </section>
-        ))}
+        {(list) => (
+          <ul className="folds">{list.map((m) => {
+            const prices = m.services.map((s) => s.price);
+            const low = Math.min(...prices);
+            return <Fold key={`${category}-${m.id}`} name={`${m.firstName} ${m.lastName}`} about={craftText(m.crafts)} side={<b className="cost">{low < Math.max(...prices) && <small>от </small>}{rub(low)}</b>}><MasterWindows m={m} /></Fold>;
+          })}</ul>
+        )}
       </State>
+    </>
+  );
+}
+
+const DAYS_FIRST = 3;
+function MasterWindows({ m }) {
+  const [service, setService] = useState(m.services[0].id);
+  const [all, setAll] = useState(false);
+  const load = useLoad(`/masters/${m.id}/windows?service=${service}`);
+  const s = m.services.find((x) => x.id === service);
+  const page = `/m/${m.id}?services=${service}`;
+  return (
+    <>
+      {m.services.length > 1 && <Choice label="Услуга" wrap value={service} onChange={(v) => { setService(v); setAll(false); }} options={m.services.map((x) => [x.id, x.name])} />}
+      <p>{m.services.length === 1 && `${s.name}, `}{duration(s.minutes)}, <b>{rub(s.price)}</b></p>
+      <State load={load}>
+        {({ days, today, timezone }) => (
+          <>
+            {!days.length && <p className="muted">Это время только что заняли. Выберите другую услугу.</p>}
+            {(all ? days : days.slice(0, DAYS_FIRST)).map((d) => (
+              <section key={d.date} className="fold-day">
+                <h3>{relativeDay(d.date, today) ? `${relativeDay(d.date, today)}, ${dayText(d.date, { day: 'numeric', month: 'long' })}` : dayText(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
+                <div className="panes">
+                  {d.starts.slice(0, 7).map((t) => <Link key={t} className="pane lit" to={`${page}&date=${d.date}&at=${encodeURIComponent(t)}`}>{time(t, timezone)}</Link>)}
+                  {d.starts.length > 7 && <Link className="pane more" to={`${page}&date=${d.date}`} aria-label={`Ещё ${d.starts.length - 7}`}>+{d.starts.length - 7}</Link>}
+                </div>
+              </section>
+            ))}
+            {!all && days.length > DAYS_FIRST && <Button kind="quiet" onClick={() => setAll(true)}>Показать ещё {days.length - DAYS_FIRST} {plural(days.length - DAYS_FIRST, 'день', 'дня', 'дней')}</Button>}
+          </>
+        )}
+      </State>
+      <Link to={`/m/${m.id}`}>Работы и прайс мастера</Link>
     </>
   );
 }
@@ -241,20 +267,35 @@ function WaitSheet({ m, ids, date, onClose }) {
 }
 
 // ---------- Отзывы ----------
-export const Reviews = ({ list, withMaster }) => (
+export const Reviews = ({ list }) => (
   <ul className="reviews">
     {list.map((r) => (
       <li key={r.id}>
         <p className="row"><Rating value={r.rating} /><span className="muted">{r.author}, {dayText(r.created_at.slice(0, 10), { day: 'numeric', month: 'long' })}</span></p>
         {r.text && <p>{r.text}</p>}
-        <p className="muted">{withMaster && <><Link to={`/m/${r.master_id}`}>{r.master}</Link>, </>}{r.services}</p>
+        <p className="muted">{r.services}</p>
       </li>
     ))}
   </ul>
 );
+function MasterReviews({ id }) {
+  const load = useLoad(`/masters/${id}/reviews`);
+  return <State load={load}>{(list) => <><Reviews list={list} /><Link to={`/m/${id}`}>Прайс и запись к мастеру</Link></>}</State>;
+}
 export function AllReviews() {
   const load = useLoad('/reviews');
-  return <><Hero script="после визита" art="heart">Отзывы</Hero><State load={load} empty={<p>Отзывов пока нет. Первый можно оставить после визита, в «Моих записях».</p>}>{(l) => <Reviews list={l} withMaster />}</State></>;
+  return (
+    <>
+      <Hero script="после визита" sub="Нажмите на мастера, чтобы прочитать отзывы" art="heart">Отзывы</Hero>
+      <State load={load} empty={<p>Отзывов пока нет. Первый можно оставить после визита, в «Моих записях».</p>}>
+        {(list) => (
+          <ul className="folds">{list.map((m) => (
+            <Fold key={m.id} name={`${m.firstName} ${m.lastName}`} about={craftText(m.crafts)} side={<><b>★ {m.rating.toLocaleString('ru')}</b><small>{m.reviewsCount} {plural(m.reviewsCount, 'отзыв', 'отзыва', 'отзывов')}</small></>}><MasterReviews id={m.id} /></Fold>
+          ))}</ul>
+        )}
+      </State>
+    </>
+  );
 }
 
 // ---------- Мои записи ----------
