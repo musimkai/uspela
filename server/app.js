@@ -19,8 +19,8 @@ export async function createApp({ core, config, logger = false }) {
   const auth = createAuth({ pool, clock, config });
   const storage = createStorage(config, pool);
   const catalog = createCatalog({ pool, clock, storage });
-  const cabinet = createCabinet({ pool, clock, notify, storage, catalog, config });
-  const admin = createAdmin({ pool, clock, notify });
+  const cabinet = createCabinet({ pool, clock, waitlist, storage, catalog, config });
+  const admin = createAdmin({ pool, notify, waitlist });
   app.decorate('auth', auth);
 
   app.setErrorHandler((e, req, reply) => {
@@ -102,7 +102,7 @@ export async function createApp({ core, config, logger = false }) {
 
       me.get('/bookings', async ({ user }) => {
         const { rows } = await pool.query(
-          `SELECT b.id, b.starts_at, b.ends_at, b.total, b.status, b.client_address, b.client_confirmed_at, b.cancelled_by, b.replaces_id,
+          `SELECT b.id, b.starts_at, b.ends_at, b.total, b.status, b.client_address, b.client_confirmed_at, b.cancelled_by, b.replaces_id, b.no_show_disputed_at,
              m.user_id AS master_id, m.first_name || ' ' || m.last_name AS master, m.timezone, m.place_type, m.salon, m.city, m.address, m.channel,
              CASE WHEN b.status = 'booked' THEN m.address_private ELSE '' END AS address_private,
              CASE WHEN b.status = 'booked' THEN m.directions ELSE '' END AS directions,
@@ -115,6 +115,8 @@ export async function createApp({ core, config, logger = false }) {
       me.post('/bookings', { ...slow, ...consent }, async (req) => bookings.create(req.user.id, req.body || {}));
       me.post('/bookings/:id/cancel', async (req) => bookings.cancelByClient(req.user.id, id(req)));
       me.post('/bookings/:id/confirm', async (req) => bookings.confirmVisit(req.user.id, id(req)));
+
+      me.post('/bookings/:id/was-there', async (req) => bookings.wasThere(req.user.id, id(req)));
 
       me.get('/waitlist', async ({ user }) => (await pool.query(
         `SELECT w.id, w.master_id, w.date, w.part, w.status, m.first_name || ' ' || m.last_name AS master, w.service_ids,
@@ -178,9 +180,10 @@ export async function createApp({ core, config, logger = false }) {
           return cabinet.addPhoto(req.user.id, await (file || fail('Выберите фото')).toBuffer());
         });
         m.delete('/photos/:id', async (req) => cabinet.removePhoto(req.user.id, id(req)));
-        m.post('/submit', async (req) => cabinet.submit(req.user.id));
+        m.post('/publish', async (req) => cabinet.publish(req.user.id));
+        m.post('/pause', async (req) => cabinet.pause(req.user.id));
         m.get('/windows', async (req) => cabinet.windows(req.user.id, req.query));
-        m.put('/windows', async (req) => ok(bookings.setDays(req.user.id, req.body?.days || {})));
+        m.put('/windows', async (req) => bookings.setDays(req.user.id, req.body?.days || {}, req.body?.decisions || {}));
         m.get('/bookings', async (req) => cabinet.bookingsList(req.user.id, req.query));
         m.post('/bookings', async (req) => bookings.createManual(req.user.id, req.body || {}));
         m.post('/bookings/:id/approve', async (req) => bookings.approve(req.user.id, id(req)));

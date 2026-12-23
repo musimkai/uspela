@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { PART, addDays, api, dayOf, dayText, duration, go, plural, relativeDay, rub, time, useLoad, weekday } from './lib.js';
+import { PART, addDays, api, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, weekday } from './lib.js';
 import { Button, Calendar, Choice, Field, Link, Sheet, State, Title, useApp } from './ui.jsx';
 
 const useCabinet = () => useLoad('/master');
@@ -109,7 +109,13 @@ function WindowsEditor({ m, onSaved }) {
   const [until, setUntil] = useState(addDays(m.today, 30));
   const [day, setDay] = useState(null);
   const [draft, setDraft] = useState([]);
-  const save = async (days, text) => { await api('/master/windows', { method: 'PUT', body: { days } }); toast(text); load.reload(); onSaved(); };
+  const [clash, setClash] = useState(null);
+  const save = async (days, text, decisions) => {
+    const r = await api('/master/windows', { method: 'PUT', body: { days, decisions } });
+    // Сервер ничего не меняет, пока мастер не решит, что делать с записями вне рабочего времени.
+    if (!r.ok) { setClash({ days, text, list: r.conflicts, decisions: Object.fromEntries(r.conflicts.map((b) => [b.id, decisions?.[b.id] || 'keep'])) }); return; }
+    setClash(null); toast(text); load.reload(); onSaved();
+  };
   const fill = async () => {
     const days = {};
     for (let d = m.today; d <= until; d = addDays(d, 1)) days[d] = week.includes(weekday(d)) ? hours : [];
@@ -122,7 +128,7 @@ function WindowsEditor({ m, onSaved }) {
       <Intervals list={hours} onChange={setHours} />
       <Field label="До какого дня"><input type="date" min={m.today} max={max} value={until} onChange={(e) => e.target.value && setUntil(e.target.value)} /></Field>
       <Button disabled={!week.length || !hours.length} onClick={fill}>Выложить окошки</Button>
-      <p className="muted">Все дни до этой даты заполнятся заново. Записи клиенток сохранятся.</p>
+      <p className="muted">Все дни до этой даты заполнятся заново. Если какие-то записи окажутся вне рабочего времени, спросим, что с ними делать.</p>
       <h2>Поправить один день</h2>
       <State load={load}>
         {(days) => (
@@ -138,7 +144,19 @@ function WindowsEditor({ m, onSaved }) {
           <Intervals list={draft} onChange={setDraft} />
           <Button onClick={async () => { await save({ [day]: draft }, 'День сохранён'); setDay(null); }}>Сохранить день</Button>
           {draft.length > 0 && <Button kind="quiet" onClick={async () => { await save({ [day]: [] }, 'Сделали выходным'); setDay(null); }}>Сделать выходным</Button>}
-          <p className="muted">Если на этот день уже кто-то записан, запись останется. Отменить её можно в разделе «Записи».</p>
+        </Sheet>
+      )}
+      {clash && (
+        <Sheet title="На это время уже есть записи" onClose={() => setClash(null)}>
+          <p>Решите, что с ними делать. До этого расписание не изменится.</p>
+          {clash.list.map((b) => (
+            <div key={b.id} className="clash">
+              <p><b>{moment(b.startsAt, m.timezone)}</b><br />{b.client}, {b.services}</p>
+              <Choice label={`Запись: ${b.client}`} wrap value={clash.decisions[b.id]} onChange={(v) => setClash({ ...clash, decisions: { ...clash.decisions, [b.id]: v } })} options={[['keep', 'Приму'], ['cancel', 'Отменить']]} />
+            </div>
+          ))}
+          {clash.list.some((b) => clash.decisions[b.id] === 'cancel' && !b.manual) && <p className="muted">Тем, кого отменяете, сразу придёт сообщение.</p>}
+          <Button onClick={() => save(clash.days, clash.text, clash.decisions)}>Сохранить расписание</Button>
         </Sheet>
       )}
     </>
@@ -163,7 +181,7 @@ export function Setup() {
             {step === 0 && <ProfileForm m={m} onSaved={next} button="Дальше" />}
             {step === 1 && <PlaceForm m={m} onSaved={next} button="Дальше" />}
             {step === 2 && <><ServicesEditor m={m} onSaved={load.set} /><div className="push"><Button disabled={m.missing.services} onClick={() => next()}>Дальше</Button></div></>}
-            {step === 3 && <><WindowsEditor m={m} onSaved={load.reload} /><div className="push"><Button disabled={!done} onClick={async () => { await api('/master/submit', { method: 'POST' }); go('/master'); }}>Отправить на проверку</Button><p className="muted">Мы посмотрим профиль и работы. После этого страница появится в каталоге.</p></div></>}
+            {step === 3 && <><WindowsEditor m={m} onSaved={load.reload} /><div className="push"><Button disabled={!done} onClick={async () => { await api('/master/publish', { method: 'POST' }); go('/master'); }}>Опубликовать страницу</Button><p className="muted">Она сразу появится в каталоге, и клиентки смогут записываться.</p></div></>}
           </>
         );
       }}
@@ -171,14 +189,16 @@ export function Setup() {
   );
 }
 
-function StatusNote({ m }) {
+function StatusNote({ m, onChange }) {
+  const { toast } = useApp();
+  const publish = async () => { onChange(await api('/master/publish', { method: 'POST' })); toast('Страница в каталоге'); };
   if (m.status === 'published') return null;
   const unfinished = Object.values(m.missing).some(Boolean);
   return (
     <div className="note">
-      {m.status === 'review' && <p>Страница на проверке. Напишем, когда она появится в каталоге.</p>}
-      {m.status === 'rejected' && <><p><b>Нужно исправить:</b> {m.statusReason}</p><Button onClick={() => go('/master/setup')}>Исправить анкету</Button></>}
-      {m.status === 'draft' && <><p>{unfinished ? 'Анкета не закончена, поэтому клиентки вас пока не видят.' : 'Анкета заполнена. Осталось отправить её на проверку.'}</p><Button onClick={() => go('/master/setup')}>{unfinished ? 'Продолжить анкету' : 'Отправить на проверку'}</Button></>}
+      {m.status === 'hidden' && <><p><b>Страница скрыта после жалобы:</b> {m.statusReason}</p><p>Сделанные записи остались. Если это ошибка, напишите нам.</p><Button onClick={() => go('/feedback')}>Написать</Button></>}
+      {m.status === 'paused' && <><p>Страница на паузе: в каталоге вас нет, новых записей не будет. Сделанные записи остались.</p><Button onClick={publish}>Вернуть в каталог</Button></>}
+      {m.status === 'draft' && <><p>{unfinished ? 'Анкета не закончена, поэтому клиентки вас пока не видят.' : 'Анкета заполнена. Опубликуйте страницу, и клиентки смогут записываться.'}</p>{unfinished ? <Button onClick={() => go('/master/setup')}>Продолжить анкету</Button> : <Button onClick={publish}>Опубликовать страницу</Button>}</>}
     </div>
   );
 }
@@ -200,7 +220,7 @@ export function MasterBookings() {
       {() => (
         <>
           <Title>Записи</Title>
-          <StatusNote m={m} />
+          <StatusNote m={m} onChange={cab.set} />
           <div className="row between"><Choice label="Период" value={past} onChange={setPast} options={[[false, 'Предстоящие'], [true, 'Прошлые']]} />{m.services.length > 0 && <Button kind="quiet" onClick={() => setManual(true)}>Внести запись</Button>}</div>
           <State load={load} empty={<p>{past ? 'За последний месяц визитов не было.' : 'Записей пока нет. Клиентку, которая позвонила или написала вам лично, можно внести самой.'}</p>}>
             {(list) => {
@@ -219,11 +239,11 @@ export function MasterBookings() {
                           <p>{b.services}, {rub(b.total)}</p>
                           {b.client_address && <p className="muted">{b.client_address}</p>}
                           {b.comment && <p className="muted">«{b.comment}»</p>}
-                          <p className="muted">{[KIND[b.source], b.client_confirmed_at && 'подтвердила визит', b.status === 'no_show' && 'не пришла'].filter(Boolean).join(', ')}</p>
+                          <p className="muted">{[KIND[b.source], b.client_confirmed_at && 'подтвердила визит', b.status === 'no_show' && 'не пришла', b.no_show_disputed_at && 'пишет, что была на визите'].filter(Boolean).join(', ')}</p>
                           <div className="row">
                             {b.status === 'pending' && !started && <><Button onClick={() => act(b, 'approve')}>Подтвердить</Button><Button kind="quiet" onClick={() => act(b, 'cancel', { closeTime: false })}>Отказать</Button></>}
                             {b.status === 'booked' && !started && <Button kind="danger" onClick={() => setCancel(b)}>Отменить</Button>}
-                            {started && ['booked', 'done'].includes(b.status) && b.source !== 'manual' && <Button kind="quiet" onClick={async () => { await act(b, 'no-show'); toast('Отметили неявку'); }}>Не пришла</Button>}
+                            {started && ['booked', 'done'].includes(b.status) && !b.no_show_disputed_at && Date.now() - Date.parse(b.ends_at) < 864e5 && <Button kind="quiet" onClick={async () => { await act(b, 'no-show'); toast('Отметили неявку'); }}>Не пришла</Button>}
                           </div>
                         </div>
                       </article>
@@ -279,7 +299,7 @@ export function MasterProfile() {
   const { toast } = useApp();
   const l = useCabinet();
   const saved = (d) => { l.set(d); toast('Сохранено'); };
-  return <><Title>Профиль</Title><State load={l}>{(m) => <><StatusNote m={m} />{m.status === 'published' && <p><Link to={`/m/${m.id}`}>Посмотреть, как видят клиентки</Link></p>}<h2>О вас</h2><ProfileForm m={m} onSaved={saved} /><h2>Где вы принимаете</h2><PlaceForm m={m} onSaved={saved} /></>}</State></>;
+  return <><Title>Профиль</Title><State load={l}>{(m) => <><StatusNote m={m} onChange={l.set} />{m.status === 'published' && <p><Link to={`/m/${m.id}`}>Посмотреть, как видят клиентки</Link></p>}<h2>О вас</h2><ProfileForm m={m} onSaved={saved} /><h2>Где вы принимаете</h2><PlaceForm m={m} onSaved={saved} />{m.status === 'published' && <><h2>Пауза</h2><p>На время отпуска можно убрать страницу из каталога. Сделанные записи останутся, а тем, кому сейчас предложено окошко, мы напишем, что время закрыто.</p><Button kind="quiet" onClick={async () => { l.set(await api('/master/pause', { method: 'POST' })); toast('Страница на паузе'); window.scrollTo(0, 0); }}>Поставить на паузу</Button></>}</>}</State></>;
 }
 export function MasterWaitlist() {
   const load = useLoad('/master/waitlist');

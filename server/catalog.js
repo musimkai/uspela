@@ -39,7 +39,7 @@ export function createCatalog({ pool, clock, storage }) {
     const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 5)
       .map((w) => `%${w.replace(/[\\%_]/g, '\\$&')}%`);
     const { rows } = await pool.query(
-      `${SELECT} WHERE m.status = 'published'
+      `${SELECT} WHERE m.status = 'published' AND EXISTS (SELECT 1 FROM services s WHERE s.master_id = m.user_id AND s.active)
          AND ($1::text IS NULL OR m.place_type = $1)
          AND ($2::int IS NULL OR EXISTS (SELECT 1 FROM services s WHERE s.master_id = m.user_id AND s.active AND s.category_id = $2))
          AND (SELECT bool_and(lower(m.first_name || ' ' || m.last_name || ' ' || m.salon || ' ' || COALESCE(

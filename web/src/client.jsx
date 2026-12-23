@@ -135,7 +135,7 @@ export function MasterPage({ id }) {
       {() => (
         <>
           <Title to="/">{m.firstName} {m.lastName}</Title>
-          {m.status !== 'published' && <p className="note">Страница ещё не опубликована. Её видите только вы.</p>}
+          {m.status !== 'published' && <p className="note">Этой страницы сейчас нет в каталоге. Её видите только вы.</p>}
           {m.photos.length > 0 && <div className="gallery">{m.photos.map((p, i) => <button type="button" key={p.id} onClick={() => setZoom(p)} aria-label={`Работа ${i + 1}, открыть крупно`}><img src={p.small} alt="" loading="lazy" /></button>)}</div>}
           {m.about && <p className="about">{m.about}</p>}
           <p className="place"><Icon name="pin" /><span>{placeText(m)}{m.placeType !== 'visit' && <small>Квартиру и домофон пришлём после записи</small>}</span></p>
@@ -249,7 +249,7 @@ export function Offer({ offer, onDone }) {
       <div className="row">
         <Button onClick={async () => {
           const r = await api(`/offers/${offer.id}/accept`, { method: 'POST' });
-          toast(r.ok ? 'Окошко ваше, запись создана' : r.text, r.ok ? 'ok' : 'bad');
+          toast(r.ok ? (r.pending ? 'Заявка отправлена мастеру' : 'Окошко ваше, запись создана') : r.text, r.ok ? 'ok' : 'bad');
           onDone();
         }}>Беру</Button>
         <Button kind="quiet" onClick={async () => { toast((await api(`/offers/${offer.id}/decline`, { method: 'POST' })).text); onDone(); }}>Не подходит</Button>
@@ -305,7 +305,7 @@ export function MyBookings() {
               <ul className="past-list">
                 {past.map((b) => (
                   <li key={b.id}><span><b>{b.master}</b><small>{moment(b.starts_at, b.timezone)}, {b.services}</small></span>
-                    {b.status === 'done' && !b.rating ? <Link to={`/bookings/${b.id}/review`}>Оставить отзыв</Link> : <span className="muted">{b.rating ? `★ ${b.rating}` : STATUS[b.status]}</span>}</li>
+                    {b.status === 'no_show' ? <span className="row"><span className="muted">Неявка</span><button type="button" className="link" onClick={async () => { await api(`/bookings/${b.id}/was-there`, { method: 'POST' }); toast('Отметку сняли'); again(); }}>Я была</button></span> : b.status === 'done' && !b.rating ? <Link to={`/bookings/${b.id}/review`}>Оставить отзыв</Link> : <span className="muted">{b.rating ? `★ ${b.rating}` : STATUS[b.status]}</span>}</li>
                 ))}
               </ul>
             </>
@@ -315,7 +315,7 @@ export function MyBookings() {
       {cancel && (
         <Sheet title="Отменить запись?" onClose={() => setCancel(null)}>
           <p>{moment(cancel.starts_at, cancel.timezone)}, {cancel.master}.</p>
-          <p>{Date.parse(cancel.starts_at) - Date.now() < 864e5 && cancel.status === 'booked' ? 'До визита меньше суток, это поздняя отмена. После двух таких отмен новые записи подтверждает мастер.' : 'Время сразу предложим тем, кто ждёт.'}</p>
+          <p>{Date.parse(cancel.starts_at) - Date.now() < 864e5 && cancel.status === 'booked' ? 'До визита меньше суток, это поздняя отмена. После двух поздних отмен или переносов новые записи подтверждает мастер.' : 'Время сразу предложим тем, кто ждёт.'}</p>
           <Button kind="danger" onClick={async () => { await api(`/bookings/${cancel.id}/cancel`, { method: 'POST' }); setCancel(null); toast('Запись отменена'); again(); }}>Отменить запись</Button>
           <Button kind="quiet" onClick={() => go(`/bookings/${cancel.id}/move`)}>Лучше перенести</Button>
         </Sheet>
@@ -338,6 +338,7 @@ export function Move({ id }) {
         <>
           <Title to="/bookings" sub={`Сейчас: ${moment(b.starts_at, b.timezone)}, ${b.master}`}>Перенести запись</Title>
           <p>Прежнее время остаётся за вами, пока не подтвердите новое.</p>
+          {Date.parse(b.starts_at) - Date.now() < 864e5 && <p className="note">До визита меньше суток, поэтому перенос считается поздним. После двух поздних отмен или переносов новые записи подтверждает мастер.</p>}
           <TimePicker masterId={b.master_id} tz={b.timezone} today={dayOf(new Date(), b.timezone)} services={b.service_ids} booking={b.id} date={date} setDate={setDate} start={start} setStart={setStart} />
           <div className="bar"><span><b>{start ? moment(start, b.timezone) : 'Выберите время'}</b></span>
             <Button disabled={!start} onClick={async () => {

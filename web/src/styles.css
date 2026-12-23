@@ -185,3 +185,4 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--night); fl
 .role b { font-size: 19px; } .role span { color: var(--muted); }
 .role:hover { background: var(--lamp-soft); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.clash { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }

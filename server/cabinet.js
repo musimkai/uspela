@@ -4,12 +4,12 @@ import sharp from 'sharp';
 import { tx } from './db.js';
 import { fail } from './errors.js';
 import { addDays, dateOf, dayBounds, humanTime, isDate } from './time.js';
-import { fullName } from './common.js';
+import { fullName, lockMaster } from './common.js';
 
 const MAX_PHOTOS = 20;
 const text = (v, max) => String(v ?? '').trim().slice(0, max);
 
-export function createCabinet({ pool, clock, notify, storage, catalog, config }) {
+export function createCabinet({ pool, clock, waitlist, storage, catalog, config }) {
   async function get(userId) {
     await pool.query('INSERT INTO masters (user_id, city, timezone) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [userId, config.city, config.timezone]);
     const { rows: [m] } = await pool.query('SELECT * FROM masters WHERE user_id = $1', [userId]);
@@ -119,14 +119,23 @@ export function createCabinet({ pool, clock, notify, storage, catalog, config })
     return get(userId);
   }
 
-  async function submit(userId) {
+  /** Проверки нет: заполненная анкета сразу видна в каталоге. */
+  async function publish(userId) {
     const m = await get(userId);
     if (Object.values(m.missing).some(Boolean)) fail('Сначала заполните все шаги анкеты');
-    if (m.status === 'published' || m.status === 'review') return m;
+    if (m.status === 'hidden') fail('Страница скрыта после жалобы. Напишите нам в обратную связь', 403);
+    await pool.query(
+      `UPDATE masters SET status = 'published', published_at = COALESCE(published_at, $2) WHERE user_id = $1 AND status IN ('draft', 'paused')`, [userId, clock()]);
+    return get(userId);
+  }
+
+  /** Новых записей нет, сделанные остаются, предложения очереди отзываются. */
+  async function pause(userId) {
     await tx(pool, async (c) => {
-      await c.query(`UPDATE masters SET status = 'review', status_reason = '' WHERE user_id = $1`, [userId]);
-      const { rows } = await c.query('SELECT id FROM users WHERE is_admin');
-      for (const a of rows) await notify(c, a.id, 'admin', `Новый мастер на проверку: ${m.firstName} ${m.lastName}.`, { buttons: [{ text: 'Проверить', path: '/admin' }] });
+      const master = await lockMaster(c, userId);
+      if (master.status !== 'published') return;
+      await c.query(`UPDATE masters SET status = 'paused' WHERE user_id = $1`, [userId]);
+      await waitlist.withdraw(c, { ...master, status: 'paused' });
     });
     return get(userId);
   }
@@ -150,7 +159,7 @@ export function createCabinet({ pool, clock, notify, storage, catalog, config })
     const a = isDate(from) ? from : m.today;
     const b = isDate(to) ? to : addDays(a, 31);
     const { rows } = await pool.query(
-      `SELECT b.id, b.starts_at, b.ends_at, b.total, b.status, b.source, b.comment, b.client_address, b.client_confirmed_at,
+      `SELECT b.id, b.starts_at, b.ends_at, b.total, b.status, b.source, b.comment, b.client_address, b.client_confirmed_at, b.no_show_disputed_at,
          COALESCE(u.name, b.manual_name) AS client, COALESCE(u.phone, b.manual_phone) AS phone,
          (SELECT string_agg(name, ', ' ORDER BY service_id) FROM booking_services WHERE booking_id = b.id) AS services
        FROM bookings b LEFT JOIN users u ON u.id = b.client_id
@@ -169,24 +178,25 @@ export function createCabinet({ pool, clock, notify, storage, catalog, config })
        WHERE w.master_id = $1 AND w.status = 'active' AND w.date >= $2 ORDER BY w.date, w.joined_at`, [userId, m.today])).rows;
   };
 
-  return { get, saveProfile, savePlace, saveService, removeService, addPhoto, removePhoto, submit, windows, bookingsList, waiting };
+  return { get, saveProfile, savePlace, saveService, removeService, addPhoto, removePhoto, publish, pause, windows, bookingsList, waiting };
 }
 
-export function createAdmin({ pool, clock, notify }) {
+export function createAdmin({ pool, notify, waitlist }) {
   const mastersList = async () => (await pool.query(
     `SELECT user_id AS id, first_name AS "firstName", last_name AS "lastName", status, status_reason AS reason, published_at FROM masters
-     WHERE status <> 'draft' ORDER BY status <> 'review', last_name LIMIT 300`)).rows;
+     WHERE status <> 'draft' ORDER BY status = 'hidden' DESC, last_name LIMIT 300`)).rows;
 
+  /** Скрыть страницу после жалобы или вернуть её. На публикацию новых мастеров не влияет. */
   const setMaster = (id, status, reason) => tx(pool, async (c) => {
-    if (!['published', 'rejected'].includes(status)) fail('Неизвестный статус');
+    if (!['published', 'hidden'].includes(status)) fail('Неизвестный статус');
     const why = text(reason, 300);
-    if (status === 'rejected' && !why) fail('Напишите мастеру, что исправить');
-    const { rows: [m] } = await c.query(
-      `UPDATE masters SET status = $2, status_reason = $3, published_at = CASE WHEN $2 = 'published' THEN COALESCE(published_at, $4) ELSE published_at END
-       WHERE user_id = $1 AND status <> 'draft' RETURNING *`, [id, status, why, clock()]);
-    if (!m) fail('Мастер не найден', 404);
+    if (status === 'hidden' && !why) fail('Напишите мастеру причину');
+    const m = await lockMaster(c, id);
+    if (status === 'hidden' ? m.status === 'draft' : m.status !== 'hidden') fail('Со страницей этого мастера так сделать нельзя', 409);
+    await c.query('UPDATE masters SET status = $2, status_reason = $3 WHERE user_id = $1', [id, status, why]);
+    if (status === 'hidden') await waitlist.withdraw(c, { ...m, status });
     await notify(c, m.user_id, 'moderation',
-      status === 'published' ? `${fullName(m)}, ваша страница опубликована. Клиентки уже могут записываться.` : `Страница пока не опубликована. Что исправить: ${why}`,
+      status === 'published' ? `${fullName(m)}, ваша страница снова в каталоге.` : `Вашу страницу скрыли из каталога. Причина: ${why}. Сделанные записи остались. Ответить можно в обратной связи.`,
       { buttons: [{ text: 'Открыть кабинет', path: '/master' }] });
   });
 

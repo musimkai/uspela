@@ -71,14 +71,14 @@ test('Вход на сайт через бота: код подтверждае�
   assert.equal((await call('POST', '/auth/poll', { body: { poll: r.poll } })).body.token, undefined);
 });
 
-test('Мастер проходит анкету, админ публикует, клиентка записывается и видит скрытый адрес только после записи', async () => {
+test('Мастер проходит анкету, публикуется сразу, клиентка записывается и видит скрытый адрес только после записи', async () => {
   const master = await login('Вера', 'master');
   const admin = await login('Админ', 'client');
   const put = (url, body, method = 'PUT') => call(method, `/master${url}`, { token: master, body });
   await put('/profile', { firstName: 'Вера', lastName: 'Соколова', about: '' });
   await put('/place', { placeType: 'home', city: 'Москва', address: 'Лесная, 5', addressPrivate: 'кв. 17', channel: 'https://t.me/vera_nails' });
   await put('/services', { categoryId: 1, name: 'Маникюр', price: 2000, minutes: 60 }, 'POST');
-  assert.equal((await put('/submit', {}, 'POST')).status, 400, 'без фото и окошек отправить нельзя');
+  assert.equal((await put('/publish', {}, 'POST')).status, 400, 'без фото и окошек опубликовать нельзя');
 
   const png = await sharp({ create: { width: 900, height: 600, channels: 3, background: '#a33' } }).png().toBuffer();
   const upload = (data) => call('POST', '/master/photos', {
@@ -90,11 +90,18 @@ test('Мастер проходит анкету, админ публикует,
   assert.equal(cab.photos.length, 1);
   assert.equal((await app.inject(cab.photos[0].small)).statusCode, 200);
   await put('/windows', { days: { '2026-12-25': [['10:00', '14:00']] } });
-  assert.equal((await put('/submit', {}, 'POST')).body.status, 'review');
-
   const id = cab.id;
-  assert.equal((await call('GET', `/masters/${id}`)).status, 404);
-  assert.equal((await call('POST', `/admin/masters/${id}`, { token: master, body: { status: 'published' } })).status, 404);
+  assert.equal((await call('GET', `/masters/${id}`)).status, 404, 'черновик не виден');
+  assert.equal((await put('/publish', {}, 'POST')).body.status, 'published');
+
+  await put('/pause', {}, 'POST');
+  assert.equal((await call('GET', '/masters')).body.length, 0, 'на паузе в каталоге нет');
+  assert.equal((await put('/publish', {}, 'POST')).body.status, 'published');
+
+  const hide = (token) => call('POST', `/admin/masters/${id}`, { token, body: { status: 'hidden', reason: 'Чужие фото' } });
+  assert.equal((await hide(master)).status, 404);
+  assert.equal((await hide(admin)).status, 200);
+  assert.equal((await put('/publish', {}, 'POST')).status, 403, 'скрытую страницу мастер сама не вернёт');
   await call('POST', `/admin/masters/${id}`, { token: admin, body: { status: 'published' } });
 
   const pub = (await call('GET', `/masters/${id}`)).body;

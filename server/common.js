@@ -1,5 +1,7 @@
 import { fail } from './errors.js';
-import { local, human } from './time.js';
+import { DAY, local, human } from './time.js';
+import { LATE_CANCEL_LIMIT, MAX_BOOKINGS, MAX_BOOKINGS_PER_MASTER, TRUST_DAYS } from './rules.js';
+import { merge, subtract } from './slots.js';
 
 export const fullName = (m) => `${m.first_name} ${m.last_name}`.trim();
 export const rub = (n) => `${n.toLocaleString('ru-RU').replace(/\s/g, ' ')} ₽`;
@@ -10,6 +12,36 @@ export async function lockMaster(c, masterId) {
   const { rows } = await c.query('SELECT * FROM masters WHERE user_id = $1 FOR UPDATE', [masterId]);
   return rows[0] || fail('Мастер не найден', 404);
 }
+
+/** Записи одной клиентки к разным мастерам тоже идут по одной. Порядок всегда такой: сначала мастер, потом клиентка. */
+export const lockClient = (c, clientId) => c.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [clientId]);
+
+/** Текст отказа, если будущих записей уже слишком много, иначе null. */
+export async function overLimit(db, clientId, masterId, now, exceptId = null) {
+  const { rows: [r] } = await db.query(
+    `SELECT count(*) AS total, count(*) FILTER (WHERE master_id = $2) AS here FROM bookings
+     WHERE client_id = $1 AND status IN ('pending', 'booked') AND starts_at > $3 AND id IS DISTINCT FROM $4`,
+    [clientId, masterId, now, exceptId]);
+  if (r.here >= MAX_BOOKINGS_PER_MASTER) return `К одному мастеру можно держать ${MAX_BOOKINGS_PER_MASTER} будущие записи. Новую можно сделать после визита или отмены`;
+  if (r.total >= MAX_BOOKINGS) return `Можно держать ${MAX_BOOKINGS} будущих записей. Новую можно сделать после визита или отмены`;
+  return null;
+}
+
+/** После двух поздних отмен или одной неявки за 90 дней запись подтверждает мастер. */
+export async function needsApproval(db, clientId, now) {
+  const { rows: [r] } = await db.query(
+    `SELECT count(*) FILTER (WHERE late_cancel AND cancelled_at > $2) AS late,
+       count(*) FILTER (WHERE status = 'no_show' AND starts_at > $2) AS missed
+     FROM bookings WHERE client_id = $1`, [clientId, new Date(now - TRUST_DAYS * DAY)]);
+  return r.late >= LATE_CANCEL_LIMIT || r.missed > 0;
+}
+
+/** Промежуток целиком лежит в рабочих окнах. */
+export const covered = (windows, start, end) => !subtract([{ start, end }], merge(windows)).length;
+
+export const askMaster = (notify, c, master, booking, clientName, services) => notify(c, master.user_id, 'master_pending',
+  `${clientName} хочет записаться: ${when(booking.starts_at, master)}, ${services}. У клиентки были поздние отмены или неявка, поэтому нужно ваше решение.`,
+  { urgent: true, buttons: [{ text: 'Подтвердить', action: `booking.approve:${booking.id}` }, { text: 'Отказать', action: `booking.reject:${booking.id}` }] });
 
 export async function pickServices(db, masterId, ids, { strict = true } = {}) {
   const unique = [...new Set((ids || []).map(Number))];

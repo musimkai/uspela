@@ -1,10 +1,10 @@
 import { tx } from './db.js';
 import { fail } from './errors.js';
 import { MIN, HOUR, SLOT_STEP, addDays, dateOf, dayBounds, humanTime, isDate, plusMin } from './time.js';
-import { SILENCE_LIMIT, decide, holdUntil, minutesLeft, partFits } from './rules.js';
+import { SILENCE_LIMIT, decide, holdUntil, minutesLeft, partFits, pendingUntil } from './rules.js';
 import { freeRanges, startsIn } from './slots.js';
 import {
-  clientIsBusy, fullAddress, fullName, lockMaster, pickServices, rub, saveBookingServices, when,
+  askMaster, clientIsBusy, fullAddress, fullName, lockClient, lockMaster, needsApproval, overLimit, pickServices, rub, saveBookingServices, when,
 } from './common.js';
 
 const PARTS = ['any', 'morning', 'evening'];
@@ -52,6 +52,7 @@ export function createWaitlist({ pool, clock, jobs, notify, holdUntil: until = h
       if (!start) continue;
       const end = plusMin(start, services.minutes);
       if (await clientIsBusy(c, entry.client_id, start, end)) continue;
+      if (await overLimit(c, entry.client_id, master.user_id, now)) continue;
       return { entry, services, start, end };
     }
     return null;
@@ -73,7 +74,7 @@ export function createWaitlist({ pool, clock, jobs, notify, holdUntil: until = h
   async function advance(c, freed, master) {
     const now = clock();
     const tz = master.timezone;
-    const next = await nextCandidate(c, freed, master, now);
+    const next = master.status === 'published' ? await nextCandidate(c, freed, master, now) : null;
     const { action, until: wakeAt } = next ? decide(now, freed.starts_at, tz) : { action: 'public' };
 
     if (action === 'public') {
@@ -142,6 +143,19 @@ export function createWaitlist({ pool, clock, jobs, notify, holdUntil: until = h
     await advance(c, freed, master);
   }
 
+  /** Мастер закрыл время или страницу: предложения, которые больше не действуют, отзываем и объясняем почему. */
+  async function withdraw(c, master, stillFits = () => false) {
+    const { rows } = await c.query(
+      `SELECT o.id, o.starts_at, o.ends_at, w.client_id FROM offers o JOIN freed_slots f ON f.id = o.freed_slot_id JOIN waitlist w ON w.id = o.waitlist_id
+       WHERE f.master_id = $1 AND o.status = 'pending' ORDER BY o.id`, [master.user_id]);
+    for (const o of rows.filter((x) => !stillFits(x))) {
+      const { offer, freed } = await loadOffer(c, o.id);
+      await notify(c, o.client_id, 'offer_withdrawn',
+        `Мастер закрыл время, которое мы вам предлагали: ${when(o.starts_at, master)}, ${fullName(master)}. Ваше место в очереди сохранилось.`, { urgent: true });
+      await closeOffer(c, { offer, freed, master }, 'withdrawn');
+    }
+  }
+
   async function expire(c, ctx) {
     const { offer } = ctx;
     const { rows: [u] } = await c.query(
@@ -182,12 +196,15 @@ export function createWaitlist({ pool, clock, jobs, notify, holdUntil: until = h
       const now = clock();
       if (offer.status === 'accepted') return { ok: true, bookingId: offer.booking_id, repeated: true };
       if (offer.status === 'pending' && offer.expires_at <= now) await expire(c, ctx);
+      await lockClient(c, userId);
       await heard(c, userId);
 
       const services = offer.status === 'pending'
         ? await pickServices(c, master.user_id, offer.service_ids, { strict: false }) : null;
       const busy = services && await clientIsBusy(c, userId, offer.starts_at, offer.ends_at);
       if (busy) fail('На это время у вас уже есть другая запись', 409);
+      const limit = services && await overLimit(c, userId, master.user_id, now);
+      if (limit) fail(limit, 409);
       if (!services) {
         if (offer.status === 'pending') await closeOffer(c, ctx, 'withdrawn');
         const starts = await alternatives(c, ctx, now);
@@ -196,26 +213,31 @@ export function createWaitlist({ pool, clock, jobs, notify, holdUntil: until = h
           masterId: master.user_id,
           serviceIds: offer.service_ids,
           alternatives: starts,
-          text: `Время на ответ вышло, и окошко ${when(offer.starts_at, master)} ушло дальше. Ваше место в очереди сохранилось.`
+          text: `${offer.status === 'withdrawn' ? `Окошко ${when(offer.starts_at, master)} больше недоступно: мастер изменил расписание или прайс.` : `Время на ответ вышло, и окошко ${when(offer.starts_at, master)} ушло дальше.`} Ваше место в очереди сохранилось.`
             + (starts.length ? `\nСвободно сейчас: ${starts.map((s) => when(s, master)).join('; ')}.` : ''),
         };
       }
 
+      const pending = await needsApproval(c, userId, now);
       // Удержание превращается в запись, поэтому между ними нет момента, когда время свободно.
       await c.query(
-        `UPDATE bookings SET status = 'booked', client_id = $2, starts_at = $3, ends_at = $4, total = $5,
+        `UPDATE bookings SET status = $8, pending_until = $9, client_id = $2, starts_at = $3, ends_at = $4, total = $5,
            client_address = $6, created_at = $7 WHERE id = $1`,
-        [freed.hold_id, userId, offer.starts_at, offer.ends_at, services.total, offer.client_address, now],
+        [freed.hold_id, userId, offer.starts_at, offer.ends_at, services.total, offer.client_address, now,
+          pending ? 'pending' : 'booked', pending ? pendingUntil(now, offer.starts_at) : null],
       );
       await saveBookingServices(c, freed.hold_id, services);
       await c.query(`UPDATE offers SET status = 'accepted', booking_id = $2 WHERE id = $1`, [offer.id, freed.hold_id]);
       await c.query(`UPDATE freed_slots SET state = 'filled', closed_at = $2 WHERE id = $1`, [freed.id, now]);
       await c.query(`UPDATE waitlist SET status = 'closed' WHERE id = $1`, [offer.waitlist_id]);
 
-      const text = `Вы записаны: ${when(offer.starts_at, master)}.\n${fullName(master)}, ${services.names}, ${rub(services.total)}.\n${fullAddress(master, offer.client_address)}`;
-      await notify(c, userId, 'booked', text, { buttons: [{ text: 'Мои записи', path: '/bookings' }] });
+      const text = pending
+        ? `Заявка отправлена: ${when(offer.starts_at, master)}, ${fullName(master)}. Мастер подтвердит запись, и мы сразу напишем.`
+        : `Вы записаны: ${when(offer.starts_at, master)}.\n${fullName(master)}, ${services.names}, ${rub(services.total)}.\n${fullAddress(master, offer.client_address)}`;
+      await notify(c, userId, pending ? 'pending' : 'booked', text, { buttons: [{ text: 'Мои записи', path: '/bookings' }] });
       const { rows: [client] } = await c.query('SELECT name FROM users WHERE id = $1', [userId]);
-      await notify(c, master.user_id, 'master_booked',
+      if (pending) await askMaster(notify, c, master, { id: freed.hold_id, starts_at: offer.starts_at }, client.name, services.names);
+      else await notify(c, master.user_id, 'master_booked',
         `Окошко занято из листа ожидания: ${when(offer.starts_at, master)}, ${client.name}, ${services.names}.`,
         { buttons: [{ text: 'Открыть записи', path: '/master' }] });
 
@@ -223,7 +245,7 @@ export function createWaitlist({ pool, clock, jobs, notify, holdUntil: until = h
       const opts = { rootId: freed.root_id ?? freed.id, freedBy: freed.freed_by };
       if (offer.starts_at > freed.starts_at) await release(c, master, freed.starts_at, offer.starts_at, opts);
       if (offer.ends_at < freed.ends_at) await release(c, master, offer.ends_at, freed.ends_at, opts);
-      return { ok: true, bookingId: freed.hold_id, text };
+      return { ok: true, pending, bookingId: freed.hold_id, text };
     });
   }
 
@@ -298,5 +320,5 @@ export function createWaitlist({ pool, clock, jobs, notify, holdUntil: until = h
     return fits;
   }
 
-  return { release, accept, decline, expireOffer, wake, join, leave, leaveAll, stay, whoFits };
+  return { release, withdraw, accept, decline, expireOffer, wake, join, leave, leaveAll, stay, whoFits };
 }

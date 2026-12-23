@@ -35,7 +35,7 @@ export function createDialog({ core, auth, log = console }) {
         const r = await waitlist.accept(userId, id);
         if (r.repeated) return { text: 'Вы уже записаны на это время.' };
         return r.ok
-          ? { text: 'Окошко ваше. Подробности пришлю следующим сообщением.' }
+          ? { text: r.pending ? 'Время держим за вами. Ждём ответа мастера.' : 'Окошко ваше. Подробности пришлю следующим сообщением.' }
           : { text: r.text, buttons: [site('Выбрать время', `/m/${r.masterId}?services=${r.serviceIds.join('-')}`)] };
       }
       case 'offer.decline': return waitlist.decline(userId, id);
@@ -47,6 +47,7 @@ export function createDialog({ core, auth, log = console }) {
         buttons: [{ text: 'Да, отменить', action: `booking.cancel:${id}` }, site('Перенести', `/bookings/${id}/move`)],
       };
       case 'booking.cancel': await bookings.cancelByClient(userId, id); return { text: 'Запись отменена. Время предложим тем, кто ждёт.' };
+      case 'booking.was': await bookings.wasThere(userId, id); return { text: 'Спасибо, отметку сняли. Отзыв можно оставить в «Моих записях».' };
       case 'booking.approve': await bookings.approve(userId, id); return { text: 'Запись подтверждена.' };
       case 'booking.reject': await bookings.cancelByMaster(userId, id, { closeTime: false }); return { text: 'Заявка отклонена.' };
       default: return { text: 'Эта кнопка больше не работает.' };

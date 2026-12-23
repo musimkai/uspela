@@ -5,6 +5,10 @@ export const HOLD_MINUTES_SOON = 5; // до визита меньше 3 часо
 export const SILENCE_LIMIT = 3;
 export const LATE_CANCEL_HOURS = 24;
 export const LATE_CANCEL_LIMIT = 2;
+export const TRUST_DAYS = 90; // столько помним поздние отмены и неявки
+export const NO_SHOW_MARK_HOURS = 24; // столько после визита можно отметить неявку
+export const MAX_BOOKINGS_PER_MASTER = 2;
+export const MAX_BOOKINGS = 5;
 export const NIGHT_FROM = 22;
 export const MORNING = 9;
 export const NOON = 14; // граница между «первой половиной дня» и «второй»
@@ -31,5 +35,9 @@ export const partFits = (part, startsAt, tz) =>
   part === 'any' || (local(startsAt, tz).hour < NOON) === (part === 'morning');
 
 export const isLateCancel = (now, startsAt) => startsAt - now < LATE_CANCEL_HOURS * HOUR;
+
+/** До какого времени мастер может ответить на заявку. */
+export const pendingUntil = (now, startsAt) =>
+  new Date(Math.min(+now + 24 * HOUR, Math.max(startsAt - HOUR, +now + 10 * MIN), startsAt));
 
 export const minutesLeft = (now, until) => Math.max(1, Math.round((until - now) / MIN));

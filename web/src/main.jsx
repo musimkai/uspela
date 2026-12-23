@@ -127,7 +127,7 @@ function Profile() {
       {link && <Sheet title="Подключение" onClose={() => setLink(null)}><p>Откройте бота и сверьте код:</p><p className="code">{link.code}</p><a className="btn btn-primary" href={link.url} target="_blank" rel="noreferrer">Открыть бота</a></Sheet>}
       <h2>Роль</h2>
       <p className="row between"><span>Сейчас вы {me.role === 'master' ? 'мастер' : 'клиентка'}</span><Button kind="quiet" onClick={async () => { if (await ensure(other)) go(other === 'master' ? '/master' : '/'); }}>{other === 'master' ? 'Стать мастером' : 'Стать клиенткой'}</Button></p>
-      {me.isAdmin && <p><Link to="/admin">Проверка мастеров и обращения</Link></p>}
+      {me.isAdmin && <p><Link to="/admin">Обращения и мастера</Link></p>}
       <p><Link to="/policy">Что мы храним и зачем</Link></p>
       <Button kind="quiet" onClick={signOut}>Выйти</Button>
     </>
@@ -146,7 +146,7 @@ function Policy() {
   );
 }
 
-const MODERATION = { review: 'Ждёт проверки', published: 'Опубликован', rejected: 'На исправлении' };
+const PAGE = { published: 'В каталоге', paused: 'На паузе', hidden: 'Скрыт' };
 function Admin() {
   const { toast } = useApp();
   const load = useLoad('/admin');
@@ -168,15 +168,15 @@ function Admin() {
               <div><dt>Окошки на второй месяц</dt><dd>{s.masters_second_month}</dd><small>всего мастеров: {s.masters}</small></div>
             </dl>
             <h2>Мастера</h2>
-            <ul className="past-list">{masters.map((m) => <li key={m.id}><span><Link to={`/m/${m.id}`}>{m.firstName} {m.lastName}</Link><small>{MODERATION[m.status]}{m.reason && `: ${m.reason}`}</small></span><span className="row">{m.status !== 'published' && <Button onClick={() => send(`/admin/masters/${m.id}`, { status: 'published' })}>Опубликовать</Button>}{m.status !== 'rejected' && <Button kind="quiet" onClick={() => setReject(m)}>{m.status === 'published' ? 'Снять' : 'Вернуть'}</Button>}</span></li>)}</ul>
-            {!masters.length && <p className="muted">Анкет пока нет.</p>}
+            <ul className="past-list">{masters.map((m) => <li key={m.id}><span><Link to={`/m/${m.id}`}>{m.firstName} {m.lastName}</Link><small>{PAGE[m.status]}{m.reason && `: ${m.reason}`}</small></span><span className="row">{m.status === 'hidden' ? <Button onClick={() => send(`/admin/masters/${m.id}`, { status: 'published' })}>Вернуть</Button> : <Button kind="quiet" onClick={() => setReject(m)}>Скрыть</Button>}</span></li>)}</ul>
+            {!masters.length && <p className="muted">Мастеров пока нет.</p>}
             <h2>Обращения</h2>
             <ul className="reviews">{feedback.map((f) => <li key={f.id}><p className="muted">{{ question: 'Вопрос', complaint: 'Жалоба', bug: 'Ошибка', idea: 'Идея' }[f.topic]}, {f.name}, {dayText(f.created_at.slice(0, 10))}</p><p>{f.text}</p>{f.reply ? <p><b>Ответ:</b> {f.reply}</p> : <Button kind="quiet" onClick={() => setAnswer(f)}>Ответить</Button>}</li>)}</ul>
             {!feedback.length && <p className="muted">Обращений пока нет.</p>}
           </>
         )}
       </State>
-      {reject && <Sheet title={`${reject.firstName} ${reject.lastName}`} onClose={() => setReject(null)}><Field label="Что исправить. Мастер увидит этот текст"><textarea rows="3" value={text} onChange={(e) => setText(e.target.value)} /></Field><Button disabled={!text.trim()} onClick={() => send(`/admin/masters/${reject.id}`, { status: 'rejected', reason: text })}>Отправить мастеру</Button></Sheet>}
+      {reject && <Sheet title={`${reject.firstName} ${reject.lastName}`} onClose={() => setReject(null)}><Field label="Почему скрываем. Мастер увидит этот текст"><textarea rows="3" value={text} onChange={(e) => setText(e.target.value)} /></Field><Button disabled={!text.trim()} onClick={() => send(`/admin/masters/${reject.id}`, { status: 'hidden', reason: text })}>Скрыть страницу</Button></Sheet>}
       {answer && <Sheet title="Ответ" onClose={() => setAnswer(null)}><p>{answer.text}</p><Field label="Ответ"><textarea rows="4" value={text} onChange={(e) => setText(e.target.value)} /></Field><Button disabled={!text.trim()} onClick={() => send(`/admin/feedback/${answer.id}`, { reply: text })}>Отправить ответ</Button></Sheet>}
     </>
   );
