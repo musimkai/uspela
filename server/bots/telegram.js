@@ -1,4 +1,5 @@
 import { Bot, GrammyError, webhookCallback } from 'grammy';
+import { safeEqual } from '../auth.js';
 import { BLOCKED, REJECTED } from '../notify.js';
 
 export function createTelegram({ token, apiUrl, publicUrl, secret }) {
@@ -48,7 +49,12 @@ export function createTelegram({ token, apiUrl, publicUrl, secret }) {
       if (!ready) listen(dialog, log); // при повторном подключении обработчики уже есть
       ready = true;
       if (https) {
-        app.post('/webhook/telegram', webhookCallback(bot, 'fastify', { secretToken: secret }));
+        const handle = webhookCallback(bot, 'fastify', { secretToken: secret });
+        app.post('/webhook/telegram', (req, reply) => {
+          // Проверяем сами: grammY до проверки обращается к Telegram и зависает, если тот недоступен.
+          if (!safeEqual(req.headers['x-telegram-bot-api-secret-token'] || '', secret)) return reply.code(401).send();
+          return handle(req, reply);
+        });
         await bot.api.setWebhook(`${publicUrl}/webhook/telegram`, { secret_token: secret, allowed_updates: ['message', 'callback_query'] });
         await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Открыть', web_app: { url: publicUrl } } });
       } else {
