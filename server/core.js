@@ -6,7 +6,8 @@ import { createWaitlist } from './waitlist.js';
 export function createCore({ pool, jobs, clock = () => new Date(), channels = {}, sms = null, publicUrl = '', holdUntil, log }) {
   const notifier = createNotifier({ pool, clock, jobs, channels, sms, publicUrl, log });
   const { notify } = notifier;
-  const waitlist = createWaitlist({ pool, clock, jobs, notify, holdUntil });
+  const waitlist = createWaitlist({ pool, clock, jobs, notifier, holdUntil });
+  notifier.hooks.undelivered = waitlist.undelivered;
   const bookings = createBookings({ pool, clock, notify, waitlist });
   const sweep = createSweep({ pool, clock, notify, waitlist, bookings, notifier, log });
   const handlers = {

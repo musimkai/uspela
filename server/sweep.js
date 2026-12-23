@@ -36,6 +36,11 @@ export function createSweep({ pool, clock, notify, waitlist, bookings, notifier,
     await each(`SELECT id FROM freed_slots WHERE state = 'sleeping' AND wake_at <= $1 ORDER BY id`, [now], (f) => waitlist.wake(f.id));
     await each(`SELECT id FROM bookings WHERE status = 'pending' AND pending_until <= $1`, [now], (b) => bookings.expirePending(b.id));
 
+    await each(
+      `SELECT w.id FROM waitlist w JOIN masters m ON m.user_id = w.master_id
+       WHERE w.status <> 'closed' AND (SELECT max(date) FROM waitlist_days WHERE waitlist_id = w.id) < ($1::timestamptz AT TIME ZONE m.timezone)::date`,
+      [now], (w) => waitlist.closePast(w.id));
+
     await each(upcoming('reminded_24h_at'), [plus(3 * HOUR), plus(DAY), 24], reminder('reminded_24h_at', 'Напоминание', visitButtons));
     await each(upcoming('reminded_2h_at'), [now, plus(2 * HOUR), 2.5], reminder('reminded_2h_at', 'Скоро визит', visitButtons));
 

@@ -6,6 +6,7 @@ import { freeRanges, loadRanges, startsIn, subtract } from './slots.js';
 import {
   askMaster, clientIsBusy, covered, dayLabel, fullAddress, fullName, lockClient, lockMaster, needsApproval, overLimit, pickServices, rub, saveBookingServices, when,
 } from './common.js';
+import { daysText } from './waitlist.js';
 
 const clean = (s, max) => String(s ?? '').trim().slice(0, max);
 const parseStart = (s) => {
@@ -94,10 +95,7 @@ export function createBookings({ pool, clock, notify, waitlist }) {
       [masterId, userId, start, end, services.total, pending ? 'pending' : 'booked', clientAddress, clean(body.comment, 500),
         old?.id ?? null, pending ? pendingUntil(now, start) : null, now]);
     await saveBookingServices(c, b.id, services);
-    await c.query(
-      `UPDATE waitlist SET status = 'closed' WHERE client_id = $1 AND master_id = $2 AND date = $3 AND status <> 'closed'
-         AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.waitlist_id = waitlist.id AND o.status = 'pending')`,
-      [userId, masterId, dateOf(start, master.timezone)]);
+    if (!pending) await waitlist.settle(c, userId, master, start);
 
     const { rows: [client] } = await c.query('SELECT name FROM users WHERE id = $1', [userId]);
     if (pending) {
@@ -157,6 +155,7 @@ export function createBookings({ pool, clock, notify, waitlist }) {
     if (b.status === 'booked') return { ok: true };
     if (b.status !== 'pending' || b.starts_at <= clock()) fail('Заявка уже закрыта', 409);
     await c.query(`UPDATE bookings SET status = 'booked', pending_until = NULL WHERE id = $1`, [id]);
+    await waitlist.settle(c, b.client_id, master, b.starts_at);
     await notify(c, b.client_id, 'booked', confirmedText(b, master, b.services), { buttons: [{ text: 'Мои записи', path: '/bookings' }] });
     if (b.replaces_id) {
       const { booking: old } = await load(c, b.replaces_id);
@@ -287,11 +286,13 @@ export function createBookings({ pool, clock, notify, waitlist }) {
       await waitlist.release(c, master, b.starts_at, b.ends_at, { freedBy: b.client_id });
     }
     if (master.status === 'published') {
-      for (const [id, e] of await waitlist.whoFits(c, master, dates)) {
-        if (before.has(id)) continue;
+      const news = new Map(); // одна заявка — одно сообщение, даже если открылось несколько дней
+      for (const [key, e] of await waitlist.whoFits(c, master, dates)) if (!before.has(key)) news.set(e.id, [...(news.get(e.id) || []), e]);
+      for (const list of news.values()) {
+        const [e] = list;
         await notify(c, e.client_id, 'new_windows',
-          `${fullName(master)}: появилось свободное время на ${dayLabel(at(e.date, '12:00', tz), tz)}. Вы ждали этот день. Окошки видны всем, поэтому лучше не откладывать.`,
-          { buttons: [{ text: 'Выбрать время', path: `/m/${masterId}?date=${e.date}` }] });
+          `${fullName(master)}: появилось свободное время на ${daysText(list.map((x) => x.date))}. Вы ждали ${list.length > 1 ? 'эти дни' : 'этот день'}. Окошки видны всем, поэтому лучше не откладывать.`,
+          { buttons: [{ text: 'Выбрать время', path: `/m/${masterId}?services=${e.service_ids.join('-')}&date=${e.date}` }] });
       }
     }
     return { ok: true };

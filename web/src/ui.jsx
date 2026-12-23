@@ -91,9 +91,9 @@ export const Hero = ({ children, script, sub, art, dark, after }) => (
   <div className={`hero ${dark ? 'dark' : ''}`}><h1>{children}{script && <> <span className="script">{script}</span></>}</h1>{sub && <p>{sub}</p>}{art && <Sticker name={art} />}{after}</div>
 );
 
-/** Месяц. mark(iso) возвращает { className, note, disabled }. */
+/** Месяц. value — день или список дней. mark(iso) возвращает { className, note, disabled }. */
 export function Calendar({ today, value, onPick, mark, max }) {
-  const [month, setMonth] = useState((value || today).slice(0, 7));
+  const [month, setMonth] = useState(([].concat(value || [])[0] || today).slice(0, 7));
   const first = `${month}-01`;
   const next = addDays(first, 32).slice(0, 7);
   const prev = addDays(first, -1).slice(0, 7);
@@ -111,7 +111,7 @@ export function Calendar({ today, value, onPick, mark, max }) {
         {days.map((d, i) => {
           const m = d < today || d > max ? { className: 'past', disabled: true, note: '' } : mark(d);
           return (
-            <button key={d} type="button" className={`day ${m.className || ''}`} disabled={m.disabled} aria-pressed={d === value}
+            <button key={d} type="button" className={`day ${m.className || ''}`} disabled={m.disabled} aria-pressed={[].concat(value).includes(d)}
               style={i ? undefined : { gridColumnStart: weekday(d) + 1 }} aria-label={`${dayText(d)}${m.note ? `, ${m.note}` : ''}`} onClick={() => onPick(d)}>
               {Number(d.slice(8))}
             </button>

@@ -171,11 +171,11 @@ export function createCabinet({ pool, clock, waitlist, storage, catalog, config 
   const waiting = async (userId) => {
     const m = await get(userId);
     return (await pool.query(
-      `SELECT w.id, w.date, w.part, w.minutes, w.joined_at, u.name AS client,
+      `SELECT w.id, d.date, w.time_from, w.time_to, w.minutes, d.joined_at, u.name AS client,
          (SELECT string_agg(name, ', ' ORDER BY id) FROM services WHERE id = ANY(w.service_ids)) AS services,
-         EXISTS (SELECT 1 FROM offers o WHERE o.waitlist_id = w.id AND o.status = 'pending') AS offered
-       FROM waitlist w JOIN users u ON u.id = w.client_id
-       WHERE w.master_id = $1 AND w.status = 'active' AND w.date >= $2 ORDER BY w.date, w.joined_at`, [userId, m.today])).rows;
+         EXISTS (SELECT 1 FROM offers o WHERE o.waitlist_id = w.id AND o.status = 'pending' AND (o.starts_at AT TIME ZONE $3)::date = d.date) AS offered
+       FROM waitlist w JOIN waitlist_days d ON d.waitlist_id = w.id JOIN users u ON u.id = w.client_id
+       WHERE w.master_id = $1 AND w.status = 'active' AND d.date >= $2 ORDER BY d.date, d.joined_at, w.id`, [userId, m.today, m.timezone])).rows;
   };
 
   return { get, saveProfile, savePlace, saveService, removeService, addPhoto, removePhoto, publish, pause, windows, bookingsList, waiting };

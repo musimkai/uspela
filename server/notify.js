@@ -9,19 +9,38 @@ export const REJECTED = 'rejected'; // повторять бессмысленн
  * channels: { telegram, max }, у каждого send(chatId, { text, buttons }); sms: send(phone, text).
  */
 export function createNotifier({ pool, clock, jobs, channels, sms, publicUrl, log = console }) {
-  async function notify(c, userId, kind, text, { buttons = [], urgent = false, expiresAt = null } = {}) {
+  // Без единого мессенджера сообщения живут только на сайте, поэтому считаем их доставленными.
+  const siteOnly = !Object.keys(channels).length && !sms;
+  const hooks = { undelivered: async () => {} };
+
+  /** Есть ли куда написать человеку прямо сейчас. */
+  async function canReach(c, userId) {
+    if (siteOnly) return true;
+    const { rows: [u] } = await c.query(
+      `SELECT phone, ARRAY(SELECT messenger FROM messenger_accounts WHERE user_id = users.id AND messages_enabled AND chat_id IS NOT NULL) AS via
+       FROM users WHERE id = $1`, [userId]);
+    return u.via.some((m) => channels[m]) || Boolean(sms && u.phone);
+  }
+  /** Дошло ли предложение. Пока не дошло, молчание ничего не значит. */
+  const offerSeen = async (c, offerId) => siteOnly
+    || (await c.query(`SELECT 1 FROM messages WHERE offer_id = $1 AND (status = 'sent' OR read_at IS NOT NULL)`, [offerId])).rowCount > 0;
+
+  async function notify(c, userId, kind, text, { buttons = [], urgent = false, expiresAt = null, offerId = null } = {}) {
     const now = clock();
     await c.query(
-      `INSERT INTO messages (user_id, kind, text, buttons, urgent, next_attempt_at, expires_at, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $6)`,
-      [userId, kind, text, JSON.stringify(buttons), urgent, now, expiresAt]);
+      `INSERT INTO messages (user_id, kind, text, buttons, urgent, next_attempt_at, expires_at, offer_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $6)`,
+      [userId, kind, text, JSON.stringify(buttons), urgent, now, expiresAt, offerId]);
     await jobs.send(c, 'deliver', {}, null);
   }
 
   async function deliverOne(m) {
     const now = clock();
-    const finish = (status, channel = null, error = null) => pool.query(
-      'UPDATE messages SET status = $2, channel = $3, error = $4 WHERE id = $1', [m.id, status, channel, error]);
+    const finish = async (status, channel = null, error = null) => {
+      await pool.query('UPDATE messages SET status = $2, channel = $3, error = $4 WHERE id = $1', [m.id, status, channel, error]);
+      // Предложение не дошло: незачем держать время, пусть спросят следующую.
+      if (m.offer_id && !siteOnly && ['failed', 'site_only'].includes(status)) await hooks.undelivered(m.offer_id);
+    };
     if (m.expires_at && m.expires_at <= now) return finish('stale');
 
     const { rows: accounts } = await pool.query(
@@ -75,5 +94,5 @@ export function createNotifier({ pool, clock, jobs, channels, sms, publicUrl, lo
     }
   }
 
-  return { notify, deliverDue, retryAfter: MIN };
+  return { notify, canReach, offerSeen, hooks, deliverDue, retryAfter: MIN };
 }

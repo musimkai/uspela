@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  PART, PLACE, addDays, api, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, useLocation,
+  PLACE, WAIT_DAYS, addDays, api, clockText, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, useLocation, waitText,
 } from './lib.js';
 import { CategoryArt, Cover, Seal, Sticker } from './art.jsx';
 import { Button, Calendar, Choice, Empty, Field, Hero, Icon, Link, Rating, Sheet, State, Title, useApp } from './ui.jsx';
@@ -205,18 +205,34 @@ function BookSheet({ m, chosen, total, start, onClose, onDone }) {
   );
 }
 
+const TIMES = Array.from({ length: 35 }, (_, i) => 360 + i * 30); // с 06:00 до 23:00
+const PARTS = [['any', 'Любое время', 0, 1440], ['morning', 'До 14:00', 0, 839], ['evening', 'После 14:00', 840, 1440], ['own', 'Своё время']];
 function WaitSheet({ m, ids, date, onClose }) {
   const { ensure, toast } = useApp();
+  const [dates, setDates] = useState([date]);
   const [part, setPart] = useState('any');
+  const [own, setOwn] = useState([600, 1080]);
   const [clientAddress, setAddress] = useState('');
+  const [timeFrom, timeTo] = part === 'own' ? own : PARTS.find(([k]) => k === part).slice(2);
+  const toggle = (d) => {
+    if (dates.includes(d)) setDates(dates.filter((x) => x !== d));
+    else if (dates.length < WAIT_DAYS) setDates([...dates, d].sort());
+    else toast(`Можно выбрать до ${WAIT_DAYS} дней. Чтобы добавить этот, уберите другой`, 'bad');
+  };
+  const pick = (i, label) => (
+    <Field label={label}><select value={own[i]} onChange={(e) => setOwn(own.map((v, k) => (k === i ? Number(e.target.value) : v)))}>{TIMES.map((n) => <option key={n} value={n}>{clockText(n)}</option>)}</select></Field>
+  );
   return (
     <Sheet title="Лист ожидания" onClose={onClose}>
-      <p>{dayText(date)}, {m.firstName} {m.lastName}. Когда время освободится, предложим его по очереди и придержим для вас 15 минут.</p>
-      <Choice label="Время суток" wrap value={part} onChange={setPart} options={Object.entries(PART)} />
+      <p>Отметьте дни, которые вам подходят, не больше {WAIT_DAYS}. Когда время освободится, предложим его по очереди и придержим для вас.</p>
+      <Calendar today={m.today} max={addDays(m.today, 61)} value={dates} onPick={toggle} mark={() => ({})} />
+      <p aria-live="polite">{dates.length ? <>Ждёте: <b>{dates.map((d) => dayText(d, { day: 'numeric', month: 'long' }).replace(' ', '\u00a0')).join(', ')}</b></> : 'Выберите хотя бы один день'}</p>
+      <Choice label="Когда удобно начать" wrap value={part} onChange={setPart} options={PARTS} />
+      {part === 'own' && <><div className="pair">{pick(0, 'Начать не раньше')}{pick(1, 'Начать не позже')}</div>{own[0] > own[1] && <p className="error" role="alert">«Не раньше» должно быть меньше, чем «не позже»</p>}</>}
       {m.placeType === 'visit' && <Field label="Куда приехать мастеру"><input value={clientAddress} onChange={(e) => setAddress(e.target.value)} autoComplete="street-address" /></Field>}
-      <Button onClick={async () => {
+      <Button disabled={!dates.length || timeFrom > timeTo} onClick={async () => {
         if (!(await ensure('client'))) return;
-        await api('/waitlist', { method: 'POST', body: { masterId: m.id, serviceIds: ids, date, part, clientAddress } });
+        await api('/waitlist', { method: 'POST', body: { masterId: m.id, serviceIds: ids, dates, timeFrom, timeTo, clientAddress } });
         toast('Вы в листе ожидания');
         go('/bookings');
       }}>Встать в очередь</Button>
@@ -270,7 +286,7 @@ export function Offer({ offer, onDone }) {
 
 const STATUS = { pending: 'Ждёт ответа мастера', done: 'Визит прошёл', no_show: 'Неявка', cancelled: 'Отменена' };
 export function MyBookings() {
-  const { toast, offers, refresh } = useApp();
+  const { toast, offers, refresh, me, config } = useApp();
   const load = useLoad('/bookings');
   const wait = useLoad('/waitlist');
   const [cancel, setCancel] = useState(null);
@@ -301,11 +317,20 @@ export function MyBookings() {
                 </article>
               ))}
               {wait.data?.length > 0 && <h2>Лист ожидания</h2>}
+              {wait.data?.length > 0 && (config.telegram || config.max) && !me.accounts.some((a) => a.enabled) && (
+                <div className="note"><p><b>Бот не может вам написать.</b> Пока он не подключён, освободившееся время получат другие. Ваше место в очереди сохранится.</p><Button onClick={() => go('/profile')}>Подключить бота</Button></div>
+              )}
               {wait.data?.map((w) => (
                 <article key={w.id} className="ticket dim">
-                  <p className="big">{dayText(w.date)}</p>
-                  <p><Link to={`/m/${w.master_id}`}>{w.master}</Link><br />{w.services}, {PART[w.part].toLowerCase()}</p>
-                  {w.status === 'asked' ? <p>Вы ещё ждёте это время?</p> : <p><b>Вы {w.position}-я в очереди</b></p>}
+                  {w.days.length === 1 && <p className="big">{dayText(w.days[0].date)}</p>}
+                  <p><Link to={`/m/${w.master_id}`}>{w.master}</Link><br />{w.services}, {waitText(w)}</p>
+                  {w.days.length > 1 && (
+                    <ul className="wait-days">{w.days.map((d) => (
+                      <li key={d.date}><span><b>{dayText(d.date)}</b>{w.status === 'active' && <small>вы {d.position}-я в очереди</small>}</span>
+                        <button type="button" className="round" aria-label={`Не ждать ${dayText(d.date, { day: 'numeric', month: 'long' })}`} onClick={() => api(`/waitlist/${w.id}?date=${d.date}`, { method: 'DELETE' }).then(() => { toast('Убрали этот день'); again(); }, (e) => toast(e.message, 'bad'))}><Icon name="close" /></button></li>
+                    ))}</ul>
+                  )}
+                  {w.status === 'asked' ? <p>Вы ещё ждёте это время?</p> : w.days.length === 1 && <p><b>Вы {w.days[0].position}-я в очереди</b></p>}
                   <div className="row">
                     {w.status === 'asked' && <Button onClick={async () => { await api('/waitlist/stay', { method: 'POST' }); again(); }}>Да, жду</Button>}
                     <Button kind="quiet" onClick={async () => { await api(`/waitlist/${w.id}`, { method: 'DELETE' }); toast('Вы вышли из очереди'); again(); }}>Выйти из очереди</Button>

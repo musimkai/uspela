@@ -206,6 +206,18 @@ const MASTER = [
 ];
 const match = (routes, path) => { for (const [re, view] of routes) { const m = re.exec(path); if (m) return view(m[1]); } return null; };
 
+/** Открытое окно лежит поверх страницы, поэтому сообщения каждый раз поднимаем ещё выше. */
+function Toasts({ list }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el.showPopover) return; // старый браузер: сообщения видно вне окон
+    if (el.matches(':popover-open')) el.hidePopover();
+    if (list.length) el.showPopover();
+  }, [list]);
+  return <div ref={ref} popover="manual" className="toasts" role="status">{list.map((t) => <p key={t.id} className={t.kind}>{t.text}</p>)}</div>;
+}
+
 function Gate({ role, text }) {
   const { ensure } = useApp();
   return <Empty art={role ? 'scissors' : 'heart'}><p>{text}</p><Button onClick={() => ensure(role)}>{role ? 'Стать мастером' : 'Войти'}</Button></Empty>;
@@ -308,7 +320,7 @@ function Root() {
     <App value={ctx}>
       {body}
       {login && <LoginSheet role={login.role} onDone={() => close(true)} onClose={() => close(false)} />}
-      <div className="toasts" role="status">{toasts.map((t) => <p key={t.id} className={t.kind}>{t.text}</p>)}</div>
+      <Toasts list={toasts} />
     </App>
   );
 }

@@ -107,5 +107,12 @@ export const moment = (d, tz) => `${dayText(dayOf(d, tz))} в\u00a0${time(d, tz)
 export const addDays = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 export const weekday = (iso) => (new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7; // 0 — понедельник
 export const PLACE = { salon: 'В салоне', home: 'Дома у мастера', visit: 'С выездом' };
-export const PART = { any: 'Любое время', morning: 'До 14:00', evening: 'После 14:00' };
+export const WAIT_DAYS = 5;
+export const clockText = (n) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+/** Время начала из заявки в очередь. 839 — это «до 14:00», не включая 14:00. */
+export const waitText = ({ time_from: from, time_to: to }) => {
+  if (!from && to === 1440) return 'любое время';
+  const end = clockText(to % 30 === 29 ? to + 1 : to);
+  return `начало ${[from > 0 && `с ${clockText(from)}`, to < 1440 && `до ${end}`].filter(Boolean).join(' ')}`;
+};
 export const relativeDay = (iso, today) => (iso === today ? 'Сегодня' : iso === addDays(today, 1) ? 'Завтра' : null);

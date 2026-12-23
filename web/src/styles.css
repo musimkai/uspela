@@ -187,6 +187,10 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--cherry); f
 .note.empty > div { display: grid; gap: 12px; justify-items: start; }
 .big { font-size: 23px; }
 .badge { justify-self: start; background: var(--pink-soft); border-radius: 4px; padding: 4px 9px; font-size: 14px; font-weight: 600; }
+.wait-days li { display: flex; justify-content: space-between; align-items: center; min-height: 52px; }
+.wait-days li + li { border-top: 1px dashed #c98f8c; }
+.wait-days .round { margin-right: -10px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
 /* Предложение из очереди приходит письмом: конверт, а поверх него листок. */
 .offer { position: relative; margin: 0 -4px; padding: 24% 0 0; background: url(/art/envelope.webp) top center / 100% auto no-repeat; filter: drop-shadow(0 4px 8px rgb(90 20 27 / .28)); }
 .letter { position: relative; margin: 0 14px; padding: 34px 22px 24px; background: var(--paper); display: grid; gap: 10px; justify-items: center; text-align: center; animation: letter .5s ease-out; }
@@ -250,7 +254,7 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--cherry); f
 .sheet .choice:not(.wrap) { margin-inline: 0; padding-inline: 0; }
 @media (min-width: 700px) { .sheet { margin: auto; max-width: 480px; border-radius: 26px; } }
 .code { font-size: 46px; font-weight: 750; letter-spacing: .12em; }
-.toasts { position: fixed; left: 16px; right: 16px; bottom: calc(var(--tabs) + 84px); display: grid; gap: 8px; justify-items: center; pointer-events: none; z-index: 20; }
+.toasts { position: fixed; inset: auto 16px calc(var(--tabs) + 84px); width: auto; height: auto; margin: 0; padding: 0; border: 0; overflow: visible; background: none; display: grid; gap: 8px; justify-items: center; pointer-events: none; z-index: 20; }
 .toasts p { background: var(--choc); color: var(--paper); padding: 12px 18px; border-radius: 14px; max-width: 520px; white-space: pre-line; }
 .toasts .bad { background: var(--bad); }
 .loading { display: flex; gap: 10px; padding: 40px 0; justify-content: center; }

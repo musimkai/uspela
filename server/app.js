@@ -78,7 +78,7 @@ export async function createApp({ core, config, logger = false }) {
 
       me.get('/me', async ({ user: u }) => ({
         id: u.id, name: u.name, role: u.role, phone: u.phone || '', isAdmin: u.is_admin, consent: Boolean(u.consent_at),
-        accounts: (await pool.query('SELECT messenger, messages_enabled AS enabled FROM messenger_accounts WHERE user_id = $1', [u.id])).rows,
+        accounts: (await pool.query('SELECT messenger, messages_enabled AND chat_id IS NOT NULL AS enabled FROM messenger_accounts WHERE user_id = $1', [u.id])).rows,
         unread: (await pool.query('SELECT count(*) AS n FROM messages WHERE user_id = $1 AND read_at IS NULL', [u.id])).rows[0].n,
       }));
       me.patch('/me', async ({ user: u, body: b = {} }) => {
@@ -119,15 +119,17 @@ export async function createApp({ core, config, logger = false }) {
       me.post('/bookings/:id/was-there', async (req) => bookings.wasThere(req.user.id, id(req)));
 
       me.get('/waitlist', async ({ user }) => (await pool.query(
-        `SELECT w.id, w.master_id, w.date, w.part, w.status, m.first_name || ' ' || m.last_name AS master, w.service_ids,
+        `SELECT w.id, w.master_id, w.time_from, w.time_to, w.status, m.first_name || ' ' || m.last_name AS master, w.service_ids,
            (SELECT string_agg(name, ', ' ORDER BY id) FROM services WHERE id = ANY(w.service_ids)) AS services,
-           (SELECT count(*) + 1 FROM waitlist x WHERE x.master_id = w.master_id AND x.date = w.date AND x.status = 'active'
-              AND (x.joined_at, x.id) < (w.joined_at, w.id)) AS position
-         FROM waitlist w JOIN masters m ON m.user_id = w.master_id
-         WHERE w.client_id = $1 AND w.status <> 'closed' AND w.date >= ($2::timestamptz AT TIME ZONE m.timezone)::date ORDER BY w.date`, [user.id, clock()])).rows);
+           json_agg(json_build_object('date', d.date, 'position',
+             (SELECT count(*) + 1 FROM waitlist x JOIN waitlist_days y ON y.waitlist_id = x.id
+              WHERE x.master_id = w.master_id AND y.date = d.date AND x.status = 'active' AND (y.joined_at, x.id) < (d.joined_at, w.id))) ORDER BY d.date) AS days
+         FROM waitlist w JOIN waitlist_days d ON d.waitlist_id = w.id JOIN masters m ON m.user_id = w.master_id
+         WHERE w.client_id = $1 AND w.status <> 'closed' AND d.date >= ($2::timestamptz AT TIME ZONE m.timezone)::date
+         GROUP BY w.id, m.user_id ORDER BY min(d.date), w.id`, [user.id, clock()])).rows);
       me.post('/waitlist', consent, async (req) => waitlist.join(req.user.id, req.body || {}));
       me.post('/waitlist/stay', async (req) => ok(waitlist.stay(req.user.id)));
-      me.delete('/waitlist/:id', async (req) => ok(waitlist.leave(req.user.id, id(req))));
+      me.delete('/waitlist/:id', async (req) => ok(waitlist.leave(req.user.id, id(req), req.query.date ?? null)));
 
       me.get('/offers', async ({ user }) => (await pool.query(
         `SELECT o.id, o.starts_at, o.expires_at, m.user_id AS master_id, m.first_name || ' ' || m.last_name AS master, m.timezone,

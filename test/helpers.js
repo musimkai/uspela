@@ -35,7 +35,7 @@ export async function makeMaster(t, { windows = {}, place = 'home', name = 'Ве
   if (Object.keys(windows).length) await t.core.bookings.setDays(u.id, windows);
   return master;
 }
-export const waits = (t, client, master, date, { services = [master.long], part = 'any' } = {}) =>
-  t.core.waitlist.join(client, { masterId: master.id, serviceIds: services, date, part });
+export const waits = (t, client, master, date, { services = [master.long], from, to } = {}) =>
+  t.core.waitlist.join(client, { masterId: master.id, serviceIds: services, dates: [].concat(date), timeFrom: from, timeTo: to });
 export const booking = async (t, id) => (await t.pool.query('SELECT * FROM bookings WHERE id = $1', [id])).rows[0];
 export const messages = async (t, userId) => (await t.pool.query('SELECT * FROM messages WHERE user_id = $1 ORDER BY id', [userId])).rows;

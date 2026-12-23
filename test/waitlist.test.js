@@ -166,7 +166,7 @@ test('После трёх молчаний спрашиваем, ждёт ли �
   assert.equal((await messages(t, vika)).at(-1).kind, 'still_waiting');
   assert.equal((await offers())[1].client_id, sonya);
   await t.core.waitlist.stay(vika);
-  const { rows } = await t.pool.query('SELECT client_id FROM waitlist WHERE status = $1 ORDER BY joined_at', ['active']);
+  const { rows } = await t.pool.query('SELECT client_id FROM waitlist WHERE status = $1 ORDER BY id', ['active']);
   assert.deepEqual(rows.map((r) => r.client_id), [vika, sonya]);
 });
 
@@ -176,7 +176,7 @@ test('Очередь учитывает дату, время суток и дл�
   const [anya, morning, otherDay, short, long, short2] = await Promise.all(
     ['Аня', 'Утро', 'Другой день', 'Коротко', 'Долго', 'Коротко2'].map((n) => makeClient(t, n)));
   const b = await t.core.bookings.create(anya, { masterId: master.id, serviceIds: [master.long], startsAt: iso('2026-12-25', '15:00') });
-  await waits(t, morning, master, '2026-12-25', { part: 'morning' }); t.tick(1);
+  await waits(t, morning, master, '2026-12-25', { to: 839 }); t.tick(1);
   await waits(t, otherDay, master, '2026-12-26'); t.tick(1);
   await waits(t, long, master, '2026-12-25', { services: [master.long, master.short] }); t.tick(1);
   await waits(t, short, master, '2026-12-25', { services: [master.short] }); t.tick(1);

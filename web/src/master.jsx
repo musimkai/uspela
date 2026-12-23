@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { PART, addDays, api, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, weekday } from './lib.js';
+import { addDays, api, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, waitText, weekday } from './lib.js';
 import { Sign } from './art.jsx';
 import { Button, Calendar, Choice, Empty, Field, Link, Sheet, State, Title, useApp } from './ui.jsx';
 
@@ -337,7 +337,7 @@ export function MasterWaitlist() {
           const day = list.filter((w) => w.date === d);
           return (
             <section key={d} className="day-block"><h2>{dayText(d, { weekday: 'long', day: 'numeric', month: 'long' })} <span className="muted">{day.length} {plural(day.length, 'клиентка', 'клиентки', 'клиенток')}</span></h2>
-              <ol className="queue">{day.map((w) => <li key={w.id}><b>{w.client}</b><small>{w.services}, {duration(w.minutes)}, {PART[w.part].toLowerCase()}</small>{w.offered && <span className="badge">Предложили окошко</span>}</li>)}</ol>
+              <ol className="queue">{day.map((w) => <li key={w.id}><b>{w.client}</b><small>{w.services}, {duration(w.minutes)}, {waitText(w)}</small>{w.offered && <span className="badge">Предложили окошко</span>}</li>)}</ol>
             </section>
           );
         })}
