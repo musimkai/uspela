@@ -1,9 +1,18 @@
-import { Bot, GrammyError, webhookCallback } from 'grammy';
+import { Bot, GrammyError, HttpError, webhookCallback } from 'grammy';
 import { safeEqual } from '../auth.js';
 import { BLOCKED, REJECTED } from '../notify.js';
 
 export function createTelegram({ token, apiUrl, publicUrl, secret }) {
   const bot = new Bot(token, { client: { apiRoot: apiUrl } });
+  // Внутри сетевой ошибки лежит адрес запроса вместе с токеном. В журнал он попасть не должен.
+  bot.api.config.use(async (prev, ...args) => {
+    try {
+      return await prev(...args);
+    } catch (e) {
+      if (e instanceof HttpError) e.error = new Error(e.error?.code || 'нет связи с Telegram');
+      throw e;
+    }
+  });
   let ready = false;
   // Telegram открывает мини-приложения только по https; локально показываем обычный текст без кнопки.
   const https = publicUrl.startsWith('https://');

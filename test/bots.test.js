@@ -7,6 +7,7 @@ import { createMax } from '../server/bots/max.js';
 import { createTelegram } from '../server/bots/telegram.js';
 import { createAuth } from '../server/auth.js';
 import { BLOCKED } from '../server/notify.js';
+import { inspect } from 'node:util';
 import { reset, setup } from './helpers.js';
 
 let t; let api; let apiUrl; let dialog; const calls = []; let status = 200;
@@ -72,4 +73,11 @@ test('Telegram: вебхук, кнопки мини-приложения, пов
   status = 403;
   await assert.rejects(tg.send('9', { text: 'x' }), { kind: BLOCKED });
   status = 200;
+});
+
+test('Telegram: при обрыве связи токен не попадает в ошибку', async () => {
+  const tg = createTelegram({ ...common, token: '1:SECRETTOKEN', apiUrl: 'http://127.0.0.1:1' });
+  const e = await tg.send('9', { text: 'x' }).catch((err) => err);
+  assert.ok(e instanceof Error);
+  assert.ok(!inspect(e, { depth: 9, showHidden: true }).includes('SECRETTOKEN'));
 });
