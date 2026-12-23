@@ -31,7 +31,7 @@ const connect = (name, attempt = 0) => channels[name].start(core.dialog, routes[
   },
   (e) => {
     app.log.error(e, `Бот ${name} не отвечает, попробуем ещё раз`);
-    setTimeout(connect, Math.min(60_000 * 2 ** attempt, 900_000), name, attempt + 1).unref();
+    setTimeout(connect, Math.min(5_000 * 2 ** attempt, 900_000), name, attempt + 1).unref();
   },
 );
 // Маршруты нужно зарегистрировать до запуска сервера, а подключение к API может случиться позже.
