@@ -13,6 +13,7 @@
     "start": "node --env-file-if-exists=.env server/index.js",
     "migrate": "node --env-file-if-exists=.env server/migrate.js",
     "seed": "node --env-file-if-exists=.env server/seed.js",
+    "check:telegram": "node --env-file-if-exists=.env server/check-telegram.js",
     "test": "node --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {

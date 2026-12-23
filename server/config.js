@@ -15,12 +15,12 @@ export const config = {
   webhookSecret: env.WEBHOOK_SECRET || '',
   telegram: {
     token: env.TELEGRAM_BOT_TOKEN || '',
-    username: env.TELEGRAM_BOT_USERNAME || '',
+    username: (env.TELEGRAM_BOT_USERNAME || '').replace(/^@/, ''),
     apiUrl: env.TELEGRAM_API_URL || 'https://api.telegram.org',
   },
   max: {
     token: env.MAX_BOT_TOKEN || '',
-    username: env.MAX_BOT_USERNAME || '',
+    username: (env.MAX_BOT_USERNAME || '').replace(/^@/, ''),
     apiUrl: env.MAX_API_URL || 'https://platform-api2.max.ru',
   },
   sms: { apiId: env.SMSRU_API_ID || '' },
