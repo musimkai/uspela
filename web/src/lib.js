@@ -1,0 +1,109 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+
+// ---------- запросы ----------
+let token = localStorage.getItem('uspela.token');
+export const hasToken = () => Boolean(token);
+export function setToken(t) {
+  token = t;
+  if (t) localStorage.setItem('uspela.token', t);
+  else localStorage.removeItem('uspela.token');
+}
+export async function api(path, { method = 'GET', body, file } = {}) {
+  let payload;
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (file) { payload = new FormData(); payload.append('file', file); }
+  else if (method !== 'GET' && method !== 'DELETE') { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body ?? {}); }
+  let res;
+  try {
+    res = await fetch(`/api${path}`, { method, headers, body: payload });
+  } catch {
+    throw new Error('Нет связи. Проверьте интернет и попробуйте ещё раз');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Сервер не ответил. Попробуйте ещё раз'), { status: res.status });
+  return data;
+}
+
+export function useLoad(path) {
+  const [s, set] = useState({ data: null, error: null, loading: Boolean(path) });
+  const latest = useRef(0);
+  const reload = useCallback(async () => {
+    const n = ++latest.current;
+    if (!path) return set({ data: null, error: null, loading: false });
+    set((p) => ({ ...p, loading: true, error: null }));
+    try {
+      const data = await api(path);
+      if (n === latest.current) set({ data, error: null, loading: false });
+    } catch (error) {
+      if (n === latest.current) set({ data: null, error, loading: false });
+    }
+  }, [path]);
+  useEffect(() => { reload(); return () => { latest.current += 1; }; }, [reload]);
+  return { ...s, reload, set: (data) => set({ data, error: null, loading: false }) };
+}
+
+// ---------- адреса ----------
+const listeners = new Set();
+const emit = () => listeners.forEach((f) => f());
+window.addEventListener('popstate', emit);
+export function go(to, { replace = false } = {}) {
+  window.history[replace ? 'replaceState' : 'pushState'](null, '', to);
+  window.scrollTo(0, 0);
+  emit();
+}
+export const back = (fallback = '/') => (window.history.length > 1 ? window.history.back() : go(fallback));
+export function useLocation() {
+  const href = useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f); }, () => window.location.pathname + window.location.search);
+  const url = new URL(href, window.location.origin);
+  return { path: url.pathname, query: url.searchParams };
+}
+
+// ---------- мессенджер ----------
+/** Данные входа приходят в адресе после #. Разбираем сами, чтобы не зависеть от доступности telegram.org. */
+export function messengerLogin() {
+  const p = new URLSearchParams(window.location.hash.slice(1));
+  if (p.get('tgWebAppData')) {
+    const post = (event) => {
+      if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent(event, '{}');
+      else if (window.parent !== window) window.parent.postMessage(JSON.stringify({ eventType: event, eventData: {} }), '*');
+    };
+    post('web_app_ready');
+    post('web_app_expand');
+    return { messenger: 'telegram', initData: p.get('tgWebAppData') };
+  }
+  if (p.get('WebAppData')) {
+    const s = document.createElement('script');
+    s.src = 'https://st.max.ru/js/max-web-app.js';
+    s.onload = () => window.WebApp?.ready?.();
+    document.head.append(s);
+    const initData = p.get('WebAppData');
+    return { messenger: 'max', initData, path: decodePath(new URLSearchParams(initData).get('start_param')) };
+  }
+  return null;
+}
+function decodePath(param) {
+  if (!param?.startsWith('p_')) return null;
+  try {
+    const path = atob(param.slice(2).replace(/-/g, '+').replace(/_/g, '/'));
+    return /^\/(?!\/)/.test(path) ? path : null;
+  } catch { return null; }
+}
+
+// ---------- текст ----------
+export const rub = (n) => `${Number(n).toLocaleString('ru-RU')} ₽`;
+export const plural = (n, one, few, many) => {
+  const a = Math.abs(n) % 100; const b = a % 10;
+  return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many;
+};
+export const duration = (m) => [Math.floor(m / 60) && `${Math.floor(m / 60)} ч`, m % 60 && `${m % 60} мин`].filter(Boolean).join(' ');
+const fmt = (d, tz, o) => new Intl.DateTimeFormat('ru-RU', { timeZone: tz, ...o }).format(new Date(d));
+export const time = (d, tz) => fmt(d, tz, { hour: '2-digit', minute: '2-digit' });
+export const dayOf = (d, tz) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date(d));
+export const dayText = (iso, o = { weekday: 'short', day: 'numeric', month: 'long' }) => fmt(`${iso}T12:00:00Z`, 'UTC', o);
+export const moment = (d, tz) => `${dayText(dayOf(d, tz))} в ${time(d, tz)}`;
+export const addDays = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+export const weekday = (iso) => (new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7; // 0 — понедельник
+export const PLACE = { salon: 'В салоне', home: 'Дома у мастера', visit: 'С выездом' };
+export const PART = { any: 'Любое время', morning: 'До 14:00', evening: 'После 14:00' };
+export const relativeDay = (iso, today) => (iso === today ? 'Сегодня' : iso === addDays(today, 1) ? 'Завтра' : null);

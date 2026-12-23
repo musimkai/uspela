@@ -1,0 +1,34 @@
+# Рабочий сервер: база, приложение и Caddy, который сам получает https-сертификат.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: uspela
+      POSTGRES_DB: uspela
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Задайте DB_PASSWORD в .env}
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U uspela]
+      interval: 5s
+      retries: 10
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://uspela:${DB_PASSWORD}@db:5432/uspela
+      PUBLIC_URL: https://${DOMAIN:?Задайте DOMAIN в .env}
+      PORT: 3000
+      TRUST_PROXY: 1
+      DEV_LOGIN: 0
+    volumes: [uploads:/app/uploads]
+    depends_on: { db: { condition: service_healthy } }
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN} --to app:3000
+    ports: ['80:80', '443:443']
+    volumes: [caddy:/data]
+    depends_on: [app]
+volumes: { db: {}, uploads: {}, caddy: {} }

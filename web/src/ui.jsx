@@ -1,0 +1,115 @@
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { addDays, dayText, go, weekday } from './lib.js';
+
+export const App = createContext(null);
+export const useApp = () => useContext(App);
+
+const PATHS = {
+  search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm5 11.5L20 20',
+  window: 'M5 4h14v16H5zM12 4v16M5 12h14',
+  calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+  star: 'm12 4 2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8L7 19l1.1-5.5L4 9.7 9.6 9z',
+  chat: 'M4 5h16v11H11l-4 4v-4H4z',
+  bell: 'M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20h4',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20c.8-3.6 3.800-5.500 7.500-5.500s6.700 1.900 7.500 5.500',
+  tag: 'M4 4h8l8 8-8 8-8-8zM8.500 8.500h.01',
+  queue: 'M4 6h16M4 12h11M4 18h7M18 14v3l2 1',
+  back: 'M15 5l-7 7 7 7',
+  pin: 'M12 21s7-6.200 7-11a7 7 0 1 0-14 0c0 4.800 7 11 7 11ZM12 12.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5Z',
+  close: 'M6 6l12 12M18 6 6 18',
+};
+export const Icon = ({ name }) => (
+  <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[name]} /></svg>
+);
+
+export function Link({ to, children, ...rest }) {
+  return (
+    <a href={to} {...rest} onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); go(to); } }}>{children}</a>
+  );
+}
+
+/** Кнопка, которая сама показывает ожидание и сообщает об ошибке. */
+export function Button({ onClick, children, kind = 'primary', disabled, ...rest }) {
+  const { toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const run = async (e) => {
+    if (!onClick) return;
+    setBusy(true);
+    try { await onClick(e); } catch (err) { toast(err.message, 'bad'); } finally { if (alive.current) setBusy(false); }
+  };
+  return <button type="button" className={`btn btn-${kind}`} disabled={disabled || busy} aria-busy={busy} onClick={run} {...rest}>{children}</button>;
+}
+
+export function State({ load, empty, children }) {
+  if (load.error) return <div className="note"><p>{load.error.message}</p><Button kind="quiet" onClick={load.reload}>Загрузить ещё раз</Button></div>;
+  if (!load.data) return <div className="loading" role="status" aria-label="Загружаем"><i /><i /><i /></div>;
+  if (empty && Array.isArray(load.data) && !load.data.length) return <div className="note">{empty}</div>;
+  return children(load.data);
+}
+
+export function Sheet({ title, onClose, children }) {
+  const ref = useRef(null);
+  useEffect(() => { ref.current.showModal(); }, []);
+  return (
+    <dialog ref={ref} className="sheet" aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+      <div className="sheet-body">
+        <header><h2>{title}</h2><button type="button" className="round" aria-label="Закрыть" onClick={onClose}><Icon name="close" /></button></header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+export function Field({ label, hint, children }) {
+  return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+}
+
+export function Choice({ options, value, onChange, label, wrap }) {
+  return (
+    <div className={`choice ${wrap ? 'wrap' : ''}`} role="group" aria-label={label}>
+      {options.map(([v, text]) => <button key={String(v)} type="button" aria-pressed={v === value} onClick={() => onChange(v)}>{text}</button>)}
+    </div>
+  );
+}
+
+export const Rating = ({ value }) => <span className="stars" role="img" aria-label={`Оценка ${value} из 5`}>{[1, 2, 3, 4, 5].map((n) => <b key={n} className={n <= Math.round(value) ? 'on' : ''}>★</b>)}</span>;
+
+export const Title = ({ children, to, sub }) => (
+  <div className="title">
+    {to && <Link to={to} className="round" aria-label="Назад"><Icon name="back" /></Link>}
+    <div><h1>{children}</h1>{sub && <p>{sub}</p>}</div>
+  </div>
+);
+
+/** Месяц. mark(iso) возвращает { className, note, disabled }. */
+export function Calendar({ today, value, onPick, mark, max }) {
+  const [month, setMonth] = useState((value || today).slice(0, 7));
+  const first = `${month}-01`;
+  const next = addDays(first, 32).slice(0, 7);
+  const prev = addDays(first, -1).slice(0, 7);
+  const days = [];
+  for (let d = first; d.slice(0, 7) === month; d = addDays(d, 1)) days.push(d);
+  return (
+    <div className="calendar">
+      <div className="cal-head">
+        <button type="button" className="round" disabled={month <= today.slice(0, 7)} onClick={() => setMonth(prev)} aria-label="Предыдущий месяц"><Icon name="back" /></button>
+        <strong aria-live="polite">{dayText(first, { month: 'long', year: 'numeric' }).replace(' г.', '')}</strong>
+        <button type="button" className="round flip" disabled={next > max.slice(0, 7)} onClick={() => setMonth(next)} aria-label="Следующий месяц"><Icon name="back" /></button>
+      </div>
+      <div className="cal-grid">
+        {['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'].map((w) => <span key={w} className="cal-w" aria-hidden="true">{w}</span>)}
+        {days.map((d, i) => {
+          const m = d < today || d > max ? { className: 'past', disabled: true, note: '' } : mark(d);
+          return (
+            <button key={d} type="button" className={`day ${m.className || ''}`} disabled={m.disabled} aria-pressed={d === value}
+              style={i ? undefined : { gridColumnStart: weekday(d) + 1 }} aria-label={`${dayText(d)}${m.note ? `, ${m.note}` : ''}`} onClick={() => onPick(d)}>
+              {Number(d.slice(8))}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

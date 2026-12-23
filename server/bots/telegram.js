@@ -1,0 +1,62 @@
+import { Bot, GrammyError, webhookCallback } from 'grammy';
+import { BLOCKED, REJECTED } from '../notify.js';
+
+export function createTelegram({ token, apiUrl, publicUrl, secret }) {
+  const bot = new Bot(token, { client: { apiRoot: apiUrl } });
+  let ready = false;
+  // Telegram открывает мини-приложения только по https; локально показываем обычный текст без кнопки.
+  const https = publicUrl.startsWith('https://');
+  const markup = (buttons = []) => {
+    const rows = buttons.map((b) => {
+      if (b.action) return [{ text: b.text, callback_data: b.action }];
+      return https ? [{ text: b.text, web_app: { url: publicUrl + b.path } }] : null;
+    }).filter(Boolean);
+    return rows.length ? { reply_markup: { inline_keyboard: rows } } : {};
+  };
+  const from = (ctx) => ({
+    id: ctx.from.id, name: [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(' '), chat: ctx.chat.id,
+  });
+
+  function listen(dialog, log) {
+    const priv = bot.chatType('private');
+    priv.command('start', async (ctx) => {
+      const r = await dialog.start('telegram', from(ctx), ctx.match);
+      await ctx.reply(r.text, markup(r.buttons));
+    });
+    priv.on('callback_query:data', async (ctx) => {
+      const r = await dialog.press('telegram', from(ctx), ctx.callbackQuery.data);
+      await ctx.answerCallbackQuery().catch(() => {});
+      await ctx.editMessageReplyMarkup().catch(() => {}); // убираем нажатые кнопки
+      await ctx.reply(r.text, markup(r.buttons));
+    });
+    bot.catch((e) => log.error(e.error));
+  }
+
+  return {
+    async send(chatId, { text, buttons }) {
+      try {
+        await bot.api.sendMessage(chatId, text, markup(buttons), AbortSignal.timeout(15_000));
+      } catch (e) {
+        if (e instanceof GrammyError) {
+          if (e.error_code === 403) e.kind = BLOCKED;
+          else if (e.error_code === 400) e.kind = REJECTED;
+        }
+        throw e;
+      }
+    },
+    async start(dialog, app, log) {
+      if (!ready) listen(dialog, log); // при повторном подключении обработчики уже есть
+      ready = true;
+      if (https) {
+        app.post('/webhook/telegram', webhookCallback(bot, 'fastify', { secretToken: secret }));
+        await bot.api.setWebhook(`${publicUrl}/webhook/telegram`, { secret_token: secret, allowed_updates: ['message', 'callback_query'] });
+        await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Открыть', web_app: { url: publicUrl } } });
+      } else {
+        await bot.api.deleteWebhook(); // если Telegram недоступен, подключение повторит index.js
+        await bot.init();
+        bot.start().catch((e) => log.error(e));
+      }
+    },
+    stop: () => bot.stop().catch(() => {}),
+  };
+}
