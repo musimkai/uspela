@@ -100,8 +100,8 @@ export const Title = ({ children, to, sub }) => (
   </div>
 );
 
-/** Цветное поле в начале раздела. tone: pink или mint. */
-export const Hero = ({ children, sub, tone, after }) => <div className={`hero ${tone || ''}`}><h1>{children}</h1>{sub && <p>{sub}</p>}{after}</div>;
+/** Начало раздела: крупный заголовок, пояснение и поле под ним. */
+export const Hero = ({ children, sub, after }) => <div className="hero"><h1>{children}</h1>{sub && <p>{sub}</p>}{after}</div>;
 
 /** Месяц. value — день или список дней. mark(iso) возвращает { className, note, disabled }. */
 export function Calendar({ today, value, onPick, mark, max }) {

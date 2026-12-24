@@ -6,7 +6,7 @@ import { createStorage } from './storage.js';
 import { addDays, at, dateOf, local } from './time.js';
 
 // Фото кешируются навсегда, поэтому у новых рисунков новый ключ.
-const KEY = 'demo3';
+const KEY = 'demo4';
 async function putPhotos({ pool, storage, id, i }) {
   for (const [j, art] of ART[i].entries()) {
     const key = `${KEY}-${i}-${j}`;

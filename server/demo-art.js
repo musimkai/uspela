@@ -42,8 +42,8 @@ function eye({ skin, shade, lid, hair: h, brow, lashes }) {
 /** По две работы на каждого мастера из demo.js. */
 export const ART = [
   [nails({ bg: '#dcf7f3', cloth: '#ffffff', skin: '#e9b598', shade: '#cf8f74', colors: ['#f5a2a2'] }),
-    nails({ bg: '#ffd8d8', cloth: '#fffcdd', skin: '#f0c3aa', shade: '#d79d83', colors: ['#fffcdd', '#805841'], dots: '#f5a2a2' })],
-  [hair({ bg: '#ffd8d8', wear: '#fffcdd', skin: '#e9b598', base: '#7a3a22', light: '#bf7442', dark: '#4e2113', long: true }),
+    nails({ bg: '#ffd8d8', cloth: '#ffffff', skin: '#f0c3aa', shade: '#d79d83', colors: ['#ffffff', '#805841'], dots: '#f5a2a2' })],
+  [hair({ bg: '#ffd8d8', wear: '#ffffff', skin: '#e9b598', base: '#7a3a22', light: '#bf7442', dark: '#4e2113', long: true }),
     hair({ bg: '#dcf7f3', wear: '#805841', skin: '#f0c3aa', base: '#c98d52', light: '#efc88d', dark: '#935b2c', long: false })],
   [eye({ skin: '#edbd9f', shade: '#cf8f74', lid: '#f5a2a2', hair: '#3b2820', brow: 40, lashes: 150 }),
     eye({ skin: '#f3cbb3', shade: '#d79d83', lid: '#eab7a0', hair: '#5b3020', brow: 62, lashes: 84 })],

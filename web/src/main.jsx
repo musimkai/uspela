@@ -1,4 +1,5 @@
 import '@fontsource-variable/onest';
+import '@fontsource/tenor-sans/400.css';
 import './styles.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -78,7 +79,7 @@ function Welcome() {
   return (
     <main className="welcome">
       <p className="logo">Успела</p>
-      <p className="sample" aria-hidden="true"><b>12:30</b>освободилось</p>
+      <div className="window" aria-hidden="true"><i /><i /><i /><p><b>12:30</b>освободилось</p></div>
       <div className="promise">
         <h1>Окошко найдётся</h1>
         <p>Запись к мастерам красоты. Если время занято, бот сам напишет, когда оно освободится.</p>

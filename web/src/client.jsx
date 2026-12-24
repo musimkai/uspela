@@ -49,7 +49,7 @@ export function Search() {
   const load = useLoad(`/masters?${new URLSearchParams({ q: query.get('q') || '', category, place })}`);
   return (
     <>
-      <Hero tone="pink" after={<label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Имя, фамилия или услуга" aria-label="Поиск мастера или услуги" /></label>}>К кому записаться?</Hero>
+      <Hero after={<label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Имя, фамилия или услуга" aria-label="Поиск мастера или услуги" /></label>}>К кому записаться?</Hero>
       {me && !category && !place && !query.get('q') && <Yours />}
       <Kinds value={category} onChange={(v) => update({ category: v })} />
       <Choice label="Где" value={place} onChange={(v) => update({ place: v })} options={[['', 'Где угодно'], ['salon', 'В салоне'], ['home', 'Дома'], ['visit', 'С выездом']]} />
@@ -84,7 +84,7 @@ export function OpenWindows() {
   const load = useLoad(`/open-windows?category=${category}`);
   return (
     <>
-      <Hero tone="mint" sub="На две недели вперёд. Нажмите на мастера, чтобы увидеть время">Свободные окошки</Hero>
+      <Hero sub="На две недели вперёд. Нажмите на мастера, чтобы увидеть время">Свободные окошки</Hero>
       <Kinds value={category} onChange={setCategory} />
       <State load={load} empty={<p>Свободных окошек пока нет. Откройте страницу мастера и встаньте в лист ожидания: напишем, когда время освободится.</p>}>
         {(list) => (

@@ -71,7 +71,7 @@ export function messengerLogin() {
     post('web_app_ready');
     post('web_app_expand');
     // Рама Telegram в цвет шапки.
-    for (const e of ['web_app_set_header_color', 'web_app_set_background_color', 'web_app_set_bottom_bar_color']) post(e, { color: '#fffcdd' });
+    for (const e of ['web_app_set_header_color', 'web_app_set_background_color', 'web_app_set_bottom_bar_color']) post(e, { color: '#ffffff' });
     return { messenger: 'telegram', initData: p.get('tgWebAppData') };
   }
   if (p.get('WebAppData')) {

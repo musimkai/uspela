@@ -21,6 +21,7 @@
     "@fastify/rate-limit": "^11.3.1",
     "@fastify/static": "^11.0.0",
     "@fontsource-variable/onest": "^5.3.2",
+    "@fontsource/tenor-sans": "^5.3.1",
     "aws4fetch": "^1.0.20",
     "fastify": "^5.12.10",
     "grammy": "^1.48.0",
