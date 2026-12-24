@@ -3,7 +3,7 @@ import {
   PLACE, WAIT_DAYS, addDays, api, clockText, dayOf, dayParts, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, useLocation, waitText,
 } from './lib.js';
 import { CategoryArt, Works } from './art.jsx';
-import { Button, Calendar, Choice, Empty, Field, Fold, Hero, Icon, Link, Rating, Sheet, State, Title, useApp } from './ui.jsx';
+import { Button, Calendar, Choice, Empty, Field, Fold, Hero, Icon, Link, Rating, Sheet, State, TimeField, Title, useApp } from './ui.jsx';
 
 export const placeText = (m) => [PLACE[m.placeType], m.salon && `«${m.salon}»`, m.address || m.city].filter(Boolean).join(', ');
 
@@ -295,7 +295,6 @@ function BookSheet({ m, chosen, total, start, onClose, onDone }) {
   );
 }
 
-const TIMES = Array.from({ length: 35 }, (_, i) => 360 + i * 30); // с 06:00 до 23:00
 const PARTS = [['any', 'Любое время', 0, 1440], ['morning', 'До 14:00', 0, 839], ['evening', 'После 14:00', 840, 1440], ['own', 'Своё время']];
 function WaitSheet({ m, ids, date, onClose }) {
   const { ensure, toast } = useApp();
@@ -310,7 +309,7 @@ function WaitSheet({ m, ids, date, onClose }) {
     else toast(`Можно выбрать до ${WAIT_DAYS} дней. Чтобы добавить этот, уберите другой`, 'bad');
   };
   const pick = (i, label) => (
-    <Field label={label}><select value={own[i]} onChange={(e) => setOwn(own.map((v, k) => (k === i ? Number(e.target.value) : v)))}>{TIMES.map((n) => <option key={n} value={n}>{clockText(n)}</option>)}</select></Field>
+    <Field label={label}><TimeField label={label} step={30} from={6} value={clockText(own[i])} onChange={(t) => setOwn(own.map((v, k) => (k === i ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) : v)))} /></Field>
   );
   return (
     <Sheet title="Лист ожидания" onClose={onClose}>

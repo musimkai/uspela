@@ -154,7 +154,7 @@ test('15. Ссылка мастера открывает её в боте и п�
   assert.match(r.text, /Вера Соколова/);
   assert.equal((await t.pool.query(`SELECT messages_enabled FROM messenger_accounts WHERE external_id = '501'`)).rows[0].messages_enabled, true);
   await t.pool.query(`UPDATE masters SET status = 'paused'`);
-  assert.equal((await dialog.start('telegram', from, `m${m.id}`)).buttons[0].path, '/');
+  assert.equal((await dialog.start('telegram', from, `m${m.id}`)).buttons[0].path, '/?all=1');
   assert.match((await dialog.start('telegram', from, 'm999999999999999')).text, /не принимает/);
   assert.equal((await dialog.hello('telegram', from)).buttons.length, 3);
 });
@@ -229,7 +229,7 @@ test('18. Мастер удаляет профиль: клиенткам нап�
   assert.equal((await booking(t, b.id)).status, 'cancelled');
   const last = (await messages(t, anya)).at(-1);
   assert.match(last.text, /Вера Соколова.*Страницы этого мастера больше нет/s);
-  assert.equal(last.buttons[0].path, '/');
+  assert.equal(last.buttons[0].path, '/?all=1');
   assert.ok((await kinds(vika)).includes('wait_closed'));
   assert.deepEqual(removed, ['k-l.webp', 'k-s.webp']);
   assert.equal((await booking(t, past.id)).status, 'done');
@@ -265,4 +265,13 @@ test('Администратор по юзернейму: назначается
   await hi(703, 'boss_NAME'); await hi(703, 'boss_name'); await hi(704, 'boss_name');
   assert.deepEqual(await admins(), ['703']);
   assert.equal((await t.pool.query(`SELECT 1 FROM messages WHERE kind = 'admin'`)).rowCount, 1);
+});
+
+test('Бот ведёт мастера в кабинет, а клиентку в каталог', async () => {
+  const from = { id: 801, name: 'Имя', chat: 801 };
+  assert.deepEqual((await dialog.start('telegram', from)).buttons.map((b) => b.path), ['/start/client', '/start/master']);
+  assert.equal((await dialog.hello('telegram', from)).buttons[0].path, '/?all=1');
+  await t.pool.query(`UPDATE users SET role = 'master' WHERE id = (SELECT user_id FROM messenger_accounts WHERE external_id = '801')`);
+  assert.equal((await dialog.start('telegram', from)).buttons[0].path, '/master');
+  assert.equal((await dialog.hello('telegram', from)).buttons[0].path, '/master');
 });

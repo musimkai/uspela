@@ -444,7 +444,7 @@ export function createWaitlist({ pool, clock, jobs, notifier, holdUntil: until =
     for (const o of pending) await closeOffer(c, { ...(await loadOffer(c, o.id)), master }, 'withdrawn');
     for (const id of new Set(open.map((w) => w.client_id))) {
       await notify(c, id, 'wait_closed', `Заявку в лист ожидания закрыли: ${fullName(master)} больше не принимает по ней записи. Можно выбрать другого мастера.`,
-        { buttons: [{ text: 'Выбрать мастера', path: '/' }] });
+        { buttons: [{ text: 'Выбрать мастера', path: '/?all=1' }] });
     }
   }
 

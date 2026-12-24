@@ -277,7 +277,9 @@ function Root() {
         go(target, { replace: true }); // убираем данные входа из адреса
       }
       const c = await api('/config');
-      await refresh();
+      const u = await refresh();
+      // Мастер открывает приложение ради своих записей. В каталог можно перейти сверху, а бот ведёт туда с ?all.
+      if (u?.role === 'master' && window.location.pathname === '/' && !window.location.search) go('/master', { replace: true });
       setConfig(c);
     } catch (e) { setBroken(e); }
   }, []);
@@ -305,6 +307,7 @@ function Root() {
   else if (path === '/' && !me?.role && !guest) body = <Welcome />;
   else {
     const tabs = isMaster && (inMaster || ['/profile', '/inbox', '/admin'].includes(path)) ? MASTER_TABS : CLIENT_TABS;
+    const cabinet = tabs === MASTER_TABS;
     const view = match(ROUTES, path)
       || (match(PRIVATE, path) && (me ? match(PRIVATE, path) : <Gate text="Войдите, чтобы увидеть этот раздел." />))
       || (match(MASTER, path) && (isMaster ? match(MASTER, path) : <Gate role="master" text="Это кабинет мастера." />))
@@ -312,8 +315,8 @@ function Root() {
     body = (
       <>
         <header className="top">
-          <Link to={isMaster && inMaster ? '/master' : '/'} className="logo">Успела</Link>
-          {isMaster && <Link to={inMaster ? '/' : '/master'} className="switch">{inMaster ? 'Каталог' : 'Кабинет'}</Link>}
+          <Link to={cabinet ? '/master' : '/'} className="logo">Успела</Link>
+          {isMaster && <Link to={cabinet ? '/' : '/master'} className="switch">{cabinet ? 'Каталог' : 'Кабинет'}</Link>}
           <Link to="/inbox" className="round" aria-label={`Сообщения${me?.unread ? `, новых: ${me.unread}` : ''}`}><Icon name="bell" />{me?.unread > 0 && <i>{me.unread > 9 ? '9+' : me.unread}</i>}</Link>
           <Link to="/profile" className="round" aria-label="Профиль"><Icon name="user" /></Link>
           {config.demo && <p className="demo">Тестовая версия, мастера придуманы</p>}

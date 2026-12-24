@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { addDays, api, copy, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, waitText, weekday } from './lib.js';
 import { Sign } from './art.jsx';
-import { Button, Calendar, Choice, Empty, Field, Link, Sheet, State, Title, useApp } from './ui.jsx';
+import { Button, Calendar, Choice, Empty, Field, Link, Sheet, State, TimeField, Title, useApp } from './ui.jsx';
 
 const useCabinet = () => useLoad('/master');
 const ZONES = [['Europe/Kaliningrad', 'Калининград (МСК−1)'], ['Europe/Moscow', 'Москва'], ['Europe/Samara', 'Самара (МСК+1)'], ['Asia/Yekaterinburg', 'Екатеринбург (МСК+2)'], ['Asia/Omsk', 'Омск (МСК+3)'], ['Asia/Novosibirsk', 'Новосибирск (МСК+4)'], ['Asia/Irkutsk', 'Иркутск (МСК+5)'], ['Asia/Yakutsk', 'Якутск (МСК+6)'], ['Asia/Vladivostok', 'Владивосток (МСК+7)'], ['Asia/Magadan', 'Магадан (МСК+8)'], ['Asia/Kamchatka', 'Камчатка (МСК+9)']];
@@ -90,9 +90,9 @@ const Intervals = ({ list, onChange }) => (
   <div className="intervals">
     {list.map(([a, b], i) => (
       <div key={i} className="row">
-        <input type="time" step="900" value={a} aria-label="Начало" onChange={(e) => onChange(list.map((x, j) => (j === i ? [e.target.value, b] : x)))} />
+        <TimeField label="Начало" value={a} onChange={(v) => onChange(list.map((x, j) => (j === i ? [v, b] : x)))} />
         <span>до</span>
-        <input type="time" step="900" value={b === '24:00' ? '00:00' : b} aria-label="Конец" onChange={(e) => onChange(list.map((x, j) => (j === i ? [a, e.target.value === '00:00' ? '24:00' : e.target.value] : x)))} />
+        <TimeField label="Конец" value={b === '24:00' ? '00:00' : b} onChange={(v) => onChange(list.map((x, j) => (j === i ? [a, v === '00:00' ? '24:00' : v] : x)))} />
         {list.length > 1 && <button type="button" className="link" onClick={() => onChange(list.filter((_, j) => j !== i))}>Убрать</button>}
       </div>
     ))}
@@ -372,7 +372,7 @@ function ManualSheet({ m, onClose, onDone }) {
       <Field label="Имя клиентки"><input value={f.name} onChange={on('name')} maxLength="80" /></Field>
       <Field label="Телефон, если нужен"><input type="tel" value={f.phone} onChange={on('phone')} maxLength="30" /></Field>
       <ul className="price">{m.services.map((s) => <li key={s.id}><label><input type="checkbox" checked={ids.includes(s.id)} onChange={() => setIds(ids.includes(s.id) ? ids.filter((x) => x !== s.id) : [...ids, s.id])} /><span><b>{s.name}</b><small>{duration(s.minutes)}</small></span><span>{rub(s.price)}</span></label></li>)}</ul>
-      <div className="row"><Field label="День"><input type="date" min={m.today} value={date} onChange={(e) => setDate(e.target.value)} /></Field><Field label="Время"><input type="time" value={hhmm} onChange={(e) => setTime(e.target.value)} /></Field></div>
+      <div className="row"><Field label="День"><input type="date" min={m.today} value={date} onChange={(e) => setDate(e.target.value)} /></Field><Field label="Время"><TimeField label="Время" step={5} value={hhmm} onChange={setTime} /></Field></div>
       <Field label="Комментарий"><input value={f.comment} onChange={on('comment')} maxLength="500" /></Field>
       <Button disabled={!f.name.trim() || !ids.length || !date || !hhmm} onClick={save}>Внести запись</Button>
     </Sheet>

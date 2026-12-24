@@ -137,7 +137,7 @@ export function createBookings({ pool, clock, notify, waitlist }) {
         ? `Мастер не подтвердил запись: ${when(b.starts_at, master)}, ${fullName(master)}.${b.replaces_id && !gone ? ' Прежняя запись действует.' : ''}`
         : `Мастер отменил запись: ${when(b.starts_at, master)}, ${fullName(master)}, ${b.services}. ${gone ? 'Страницы этого мастера больше нет.' : 'Можно выбрать другое время.'}`;
       await notify(c, b.client_id, 'cancelled', text,
-        { urgent: true, buttons: [gone ? { text: 'Выбрать мастера', path: '/' } : { text: 'Выбрать время', path: `/m/${master.user_id}` }] });
+        { urgent: true, buttons: [gone ? { text: 'Выбрать мастера', path: '/?all=1' } : { text: 'Выбрать время', path: `/m/${master.user_id}` }] });
     }
   }
 

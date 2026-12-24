@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { addDays, dayText, go, weekday } from './lib.js';
 
@@ -70,12 +71,59 @@ export function Sheet({ title, onClose, children }) {
   const ref = useRef(null);
   useEffect(() => { ref.current.showModal(); }, []);
   return (
-    <dialog ref={ref} className="sheet" aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+    <dialog ref={ref} className="sheet" aria-label={title} onCancel={(e) => { if (e.target !== ref.current) return; e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
       <div className="sheet-body">
         <header><h2>{title}</h2><button type="button" className="round" aria-label="Закрыть" onClick={onClose}><Icon name="close" /></button></header>
         {children}
       </div>
     </dialog>
+  );
+}
+
+const two = (n) => String(n).padStart(2, '0');
+const ROW = 46; // высота строки колеса, та же в styles.css
+/** Одно колесо. Крутится пальцем, мышью и стрелками; на строку можно нажать. */
+function Wheel({ label, list, start, onChange }) {
+  const ref = useRef(null);
+  const [at, setAt] = useState(Math.max(0, list.indexOf(start)));
+  // Окно открывается сразу после нас, до этого прокрутить нечего.
+  useEffect(() => { const f = requestAnimationFrame(() => { ref.current.scrollTop = at * ROW; }); return () => cancelAnimationFrame(f); }, []);
+  const to = (i) => ref.current.scrollTo({ top: Math.max(0, Math.min(list.length - 1, i)) * ROW, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  const scroll = () => {
+    const i = Math.max(0, Math.min(list.length - 1, Math.round(ref.current.scrollTop / ROW)));
+    if (i !== at) { setAt(i); onChange(list[i]); }
+  };
+  const key = (e) => {
+    const i = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: list.length - 1 }[e.key];
+    if (i !== undefined) { e.preventDefault(); to(i); }
+  };
+  return (
+    <div ref={ref} className="wheel" role="spinbutton" tabIndex={0} aria-label={label} aria-valuemin={list[0]} aria-valuemax={list.at(-1)} aria-valuenow={list[at]} aria-valuetext={two(list[at])} onScroll={scroll} onKeyDown={key}>
+      {list.map((n, i) => <span key={n} className={i === at ? 'on' : ''} aria-hidden="true" onClick={() => to(i)}>{two(n)}</span>)}
+    </div>
+  );
+}
+
+/** Время «ЧЧ:ММ»: на экране кнопка, по нажатию открываются колёса часов и минут. */
+export function TimeField({ label, value, onChange, step = 15, from = 0 }) {
+  const [open, setOpen] = useState(false);
+  const [h, m] = value.split(':').map(Number);
+  const draft = useRef([h, m]);
+  const hours = Array.from({ length: 24 - from }, (_, i) => i + from);
+  const minutes = [...new Set([...Array.from({ length: 60 / step }, (_, i) => i * step), m])].sort((a, b) => a - b);
+  return (
+    <>
+      <button type="button" className="time" aria-label={`${label}: ${value}`} aria-haspopup="dialog" onClick={() => { draft.current = [h, m]; setOpen(true); }}>{value}</button>
+      {open && createPortal(
+        <Sheet title={label} onClose={() => setOpen(false)}>
+          <div className="wheels">
+            <Wheel label="Часы" list={hours} start={h} onChange={(v) => { draft.current[0] = v; }} />
+            <b aria-hidden="true">:</b>
+            <Wheel label="Минуты" list={minutes} start={m} onChange={(v) => { draft.current[1] = v; }} />
+          </div>
+          <Button onClick={() => { onChange(draft.current.map(two).join(':')); setOpen(false); }}>Готово</Button>
+        </Sheet>, document.body)}
+    </>
   );
 }
 

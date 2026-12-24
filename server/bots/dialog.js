@@ -10,6 +10,13 @@ export function createDialog({ core, auth, log = console }) {
   const { pool, bookings, waitlist } = core;
   const site = (text, path = '/') => ({ text, path });
 
+  /** Запоминаем чат и узнаём, мастер ли это: мастеру первой нужна дверь в кабинет. */
+  const meet = (messenger, from) => tx(pool, async (c) => {
+    const id = await auth.userByAccount(c, messenger, from.id, from.name, from.chat, from.username);
+    return (await c.query(`SELECT role = 'master' AS master FROM users WHERE id = $1`, [id])).rows[0].master === true;
+  });
+  const CATALOG = '/?all=1'; // просто «/» мастера ведёт в кабинет
+
   async function start(messenger, from, payload) {
     if (payload?.startsWith('in_')) {
       const token = payload.slice(3);
@@ -22,14 +29,15 @@ export function createDialog({ core, auth, log = console }) {
         buttons: [{ text: `Да, код ${r.code}`, action: `in.yes:${token}` }, { text: 'Это не я', action: `in.no:${token}` }],
       };
     }
-    await tx(pool, (c) => auth.userByAccount(c, messenger, from.id, from.name, from.chat, from.username));
+    const isMaster = await meet(messenger, from);
     const shared = /^m(\d{1,15})$/.exec(payload || '');
     if (shared) {
       const { rows: [m] } = await pool.query(`SELECT user_id, first_name, last_name FROM masters WHERE user_id = $1 AND status = 'published'`, [shared[1]]);
       return m
         ? { text: `${fullName(m)}: прайс, работы и свободные окошки. Если время занято, встаньте в лист ожидания: я напишу, когда оно освободится.`, buttons: [site('Выбрать время', `/m/${m.user_id}`)] }
-        : { text: 'Этот мастер сейчас не принимает записи. Можно выбрать другого.', buttons: [site('Выбрать мастера')] };
+        : { text: 'Этот мастер сейчас не принимает записи. Можно выбрать другого.', buttons: [site('Выбрать мастера', CATALOG)] };
     }
+    if (isMaster) return { text: 'С возвращением! Ваши записи, окошки и прайс в кабинете.', buttons: [site('Мой кабинет', '/master'), site('Записаться к мастеру', CATALOG)] };
     return {
       text: 'Это «Успела», запись к мастерам красоты. Если время занято, встаньте в лист ожидания: я напишу, когда окошко освободится.',
       buttons: [site('Я клиентка', '/start/client'), site('Я мастер', '/start/master')],
@@ -38,10 +46,10 @@ export function createDialog({ core, auth, log = console }) {
 
   /** Обычное сообщение: бот не умеет вести переписку, но не должен молчать. */
   async function hello(messenger, from) {
-    await tx(pool, (c) => auth.userByAccount(c, messenger, from.id, from.name, from.chat, from.username));
+    const isMaster = await meet(messenger, from);
     return {
       text: 'Я отвечаю только кнопками, а сообщения здесь никто не читает. Записаться, перенести или отменить визит можно в приложении. Вопрос или жалобу отправьте через «Написать нам».',
-      buttons: [site('Выбрать мастера'), site('Мои записи', '/bookings'), site('Написать нам', '/feedback')],
+      buttons: [...(isMaster ? [site('Мой кабинет', '/master')] : [site('Выбрать мастера', CATALOG), site('Мои записи', '/bookings')]), site('Написать нам', '/feedback')],
     };
   }
 
