@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  PLACE, WAIT_DAYS, addDays, api, clockText, dayOf, dayParts, dayText, duration, go, isDay, localDay, moment, plural, relativeDay, rub, time, useLoad, useLocation, waitText,
+  PLACE, WAIT_DAYS, addDays, api, clockText, dayOf, dayParts, dayText, duration, glue, go, isDay, localDay, moment, plural, relativeDay, rub, time, useLoad, useLocation, waitText,
 } from './lib.js';
 import { CategoryArt, Works } from './art.jsx';
-import { Button, Calendar, Choice, Empty, Field, Fold, Hero, Icon, Link, Rating, Sheet, State, TimeField, Title, useApp } from './ui.jsx';
+import { Button, Calendar, Choice, Confirm, Empty, Field, Fold, Hero, Icon, Link, Rating, Sheet, State, TimeField, Title, useApp, useFresh } from './ui.jsx';
 
-export const placeText = (m) => [PLACE[m.placeType], m.salon && `«${m.salon}»`, m.address || m.city].filter(Boolean).join(', ');
+/** Город пишем, когда он не тот, где работает сервис: иначе легко записаться к мастеру из другого города. */
+export const placeText = (m, home) => [PLACE[m.placeType], m.salon && `«${m.salon}»`, (m.city !== home || !m.address) && m.city, m.address].filter(Boolean).join(', ').replace(/, (?=\d\S*$)/, ',\u00a0');
+/** Вид услуги, если он не повторяет её название. */
+export const kindText = (config, s) => [config.categories.find((c) => c.id === s.categoryId)?.name, duration(s.minutes)].filter((x) => x && x.toLowerCase() !== s.name.trim().toLowerCase()).join(', ');
 
 /** Вид услуги выбирают рисунком; повторное нажатие снимает выбор. */
 function Kinds({ value, onChange }) {
@@ -49,7 +52,7 @@ export function Search() {
   const load = useLoad(`/masters?${new URLSearchParams({ q: query.get('q') || '', category, place })}`);
   return (
     <>
-      <Hero after={<label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Имя, фамилия или услуга" aria-label="Поиск мастера или услуги" /></label>}>К кому записаться?</Hero>
+      <Hero after={<label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} enterKeyHint="search" placeholder="Имя, фамилия или услуга" aria-label="Поиск мастера или услуги" /></label>}>К кому записаться?</Hero>
       {me && !category && !place && !query.get('q') && <Yours />}
       <Kinds value={category} onChange={(v) => update({ category: v })} />
       <Choice label="Где" value={place} onChange={(v) => update({ place: v })} options={[['', 'Где угодно'], ['salon', 'В салоне'], ['home', 'Дома'], ['visit', 'С выездом']]} />
@@ -63,7 +66,7 @@ export function Search() {
                   <div className="who">
                     <h2>{m.firstName} {m.lastName}</h2>
                     <b className="cost">от {rub(Math.min(...m.services.map((s) => s.price)))}</b>
-                    <p>{craftText([...new Set(m.services.map((s) => config.categories.find((c) => c.id === s.categoryId)?.name))])}<small>{placeText(m)}</small></p>
+                    <p>{craftText([...new Set(m.services.map((s) => config.categories.find((c) => c.id === s.categoryId)?.name))])}<small>{placeText(m, config.city)}</small></p>
                     {m.rating && <span className="rating">★ {m.rating.toLocaleString('ru')} <small>{m.reviewsCount} {plural(m.reviewsCount, 'отзыв', 'отзыва', 'отзывов')}</small></span>}
                   </div>
                 </Link>
@@ -191,9 +194,9 @@ function TimePicker({ masterId, tz, today, services, booking, date, setDate, sta
       {days.error && <p className="error">{days.error.message}</p>}
       {date && (
         <State load={slots}>
-          {({ starts }) => (starts.length ? (
-            <div className="parts">
-              <h3>{fullDay(date, today)}</h3>
+          {({ starts }) => (slots.stale && !starts.length ? <p className="muted" role="status">Смотрим время…</p> : starts.length ? (
+            <div className={`parts ${slots.stale ? 'stale' : ''}`} inert={slots.stale}>
+              <h3>{fullDay(slots.stale ? dayOf(starts[0], tz) : date, today)}</h3>
               {dayParts(starts, tz).map(([name, list]) => (
                 <div key={name} className="part" role="group" aria-label={`${name}, ${dayText(date)}`}>
                   <span>{name}</span>
@@ -234,7 +237,7 @@ export function MasterPage({ id }) {
           {m.status !== 'published' && <p className="note">Этой страницы сейчас нет в каталоге. Её видите только вы.</p>}
           {m.photos.length > 0 && <div className="gallery">{m.photos.map((p, i) => <button type="button" key={p.id} onClick={() => setZoom(p)} aria-label={`Работа ${i + 1}, открыть крупно`}><img src={p.small} alt="" loading="lazy" /></button>)}</div>}
           {m.about && <p className="about">{m.about}</p>}
-          <p className="place"><Icon name="pin" /><span>{placeText(m)}{m.placeType !== 'visit' && <small>Квартиру и домофон пришлём после записи</small>}</span></p>
+          <p className="place"><Icon name="pin" /><span>{placeText(m, config.city)}{m.placeType !== 'visit' && <small>Квартиру и домофон пришлём после записи</small>}</span></p>
           <p className="row">
             {m.rating && <a href="#reviews">★ {m.rating.toLocaleString('ru')}, {m.reviewsCount} {plural(m.reviewsCount, 'отзыв', 'отзыва', 'отзывов')}</a>}
             {m.channel && <a href={`https://t.me/${m.channel}`} target="_blank" rel="noreferrer">Телеграм-канал</a>}
@@ -243,7 +246,7 @@ export function MasterPage({ id }) {
           <h2>Прайс</h2>
           <ul className="price">
             {m.services.map((s) => (
-              <li key={s.id}><label><input type="checkbox" checked={picked.includes(s.id)} onChange={() => toggle(s.id)} /><span><b>{s.name}</b><small>{config.categories.find((c) => c.id === s.categoryId)?.name}, {duration(s.minutes)}</small></span><span>{rub(s.price)}</span></label></li>
+              <li key={s.id}><label><input type="checkbox" checked={picked.includes(s.id)} onChange={() => toggle(s.id)} /><span><b>{s.name}</b><small>{kindText(config, s)}</small></span><span>{rub(s.price)}</span></label></li>
             ))}
           </ul>
 
@@ -283,14 +286,14 @@ export function MasterPage({ id }) {
 }
 
 function BookSheet({ m, chosen, total, start, onClose, onTaken, onDone }) {
-  const { toast } = useApp();
+  const { config, toast } = useApp();
   const [clientAddress, setAddress] = useState(m.lastAddress);
   const [comment, setComment] = useState('');
   return (
     <Sheet title="Проверьте запись" onClose={onClose}>
       <p className="big">{moment(start, m.timezone)}</p>
-      <p>{m.firstName} {m.lastName}<br />{chosen.map((s) => s.name).join(', ')}<br /><b>{rub(total)}</b>, оплата мастеру</p>
-      {m.placeType === 'visit' ? <Field label="Куда приехать мастеру"><input value={clientAddress} onChange={(e) => setAddress(e.target.value)} placeholder="Улица, дом, квартира" autoComplete="street-address" /></Field> : <p className="muted">{placeText(m)}</p>}
+      <p>{m.firstName} {m.lastName}<br />{chosen.map((s) => s.name).join(', ')}<br />{duration(chosen.reduce((a, s) => a + s.minutes, 0))}, <b>{rub(total)}</b>, оплата мастеру</p>
+      {m.placeType === 'visit' ? <Field label="Куда приехать мастеру"><input value={clientAddress} onChange={(e) => setAddress(e.target.value)} placeholder="Улица, дом, квартира" autoComplete="street-address" /></Field> : <p className="muted">{placeText(m, config.city)}</p>}
       <Field label="Комментарий, если нужен"><textarea rows="2" maxLength="500" value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
       <Button disabled={m.placeType === 'visit' && !clientAddress.trim()} onClick={async () => {
         let r;
@@ -328,8 +331,8 @@ function WaitSheet({ m, ids, date, onClose }) {
       <p aria-live="polite">{dates.length ? <>Ждёте: <b>{dates.map((d) => dayText(d, { day: 'numeric', month: 'long' }).replace(' ', '\u00a0')).join(', ')}</b></> : 'Выберите хотя бы один день'}</p>
       <Choice label="Когда удобно начать" wrap value={part} onChange={setPart} options={PARTS} />
       {part === 'own' && <><div className="pair">{pick(0, 'Начать не раньше')}{pick(1, 'Начать не позже')}</div>{own[0] > own[1] && <p className="error" role="alert">«Не раньше» должно быть меньше, чем «не позже»</p>}</>}
-      {m.placeType === 'visit' && <Field label="Куда приехать мастеру"><input value={clientAddress} onChange={(e) => setAddress(e.target.value)} autoComplete="street-address" /></Field>}
-      <Button disabled={!dates.length || timeFrom > timeTo} onClick={async () => {
+      {m.placeType === 'visit' && <Field label="Куда приехать мастеру"><input value={clientAddress} onChange={(e) => setAddress(e.target.value)} placeholder="Улица, дом, квартира" autoComplete="street-address" /></Field>}
+      <Button disabled={!dates.length || timeFrom > timeTo || (m.placeType === 'visit' && !clientAddress.trim())} onClick={async () => {
         if (!(await ensure('client'))) return;
         await api('/waitlist', { method: 'POST', body: { masterId: m.id, serviceIds: ids, dates, timeFrom, timeTo, clientAddress } });
         toast('Вы в листе ожидания');
@@ -409,7 +412,9 @@ export function MyBookings() {
   const load = useLoad('/bookings');
   const wait = useLoad('/waitlist');
   const [cancel, setCancel] = useState(null);
+  const [leave, setLeave] = useState(null);
   const again = () => { load.reload(); wait.reload(); refresh(); };
+  useFresh(() => { load.reload(); wait.reload(); });
   return (
     <>
       <Title>Мои записи</Title>
@@ -454,11 +459,11 @@ export function MyBookings() {
                   {w.status === 'asked' ? <p>Вы ещё ждёте это время?</p> : w.days.length === 1 && <p><b>Вы {w.days[0].position}-я в очереди</b></p>}
                   <div className="row">
                     {w.status === 'asked' && <Button onClick={async () => { await api('/waitlist/stay', { method: 'POST' }); again(); }}>Да, жду</Button>}
-                    <Button kind="quiet" onClick={async () => { await api(`/waitlist/${w.id}`, { method: 'DELETE' }); toast('Вы вышли из очереди'); again(); }}>Выйти из очереди</Button>
+                    <Button kind="quiet" onClick={() => setLeave(w)}>Выйти из очереди</Button>
                   </div>
                 </article>
               ))}
-              {past.length > 0 && <h2>Прошлые</h2>}
+              {past.length > 0 && <h2>{past.some((b) => b.status === 'cancelled') ? 'Прошлые и отменённые' : 'Прошлые'}</h2>}
               <ul className="past-list">
                 {past.map((b) => (
                   <li key={b.id}><span><b>{b.master}</b><small>{moment(b.starts_at, b.timezone)}, {b.services}</small>{b.can_repeat && b.status !== 'no_show' && <Link className="again" to={`/m/${b.master_id}?services=${b.service_ids.join('-')}`} aria-label={`Записаться ещё раз: ${b.master}, ${b.services}`}>Записаться ещё раз</Link>}</span>
@@ -469,9 +474,10 @@ export function MyBookings() {
           );
         }}
       </State>
+      {leave && <Confirm title="Выйти из очереди?" text={`${leave.master}, ${leave.services}. Место не сохранится: если передумаете, встанете в конец.`} yes="Выйти из очереди" no="Остаться" onClose={() => setLeave(null)} onYes={async () => { await api(`/waitlist/${leave.id}`, { method: 'DELETE' }); toast('Вы вышли из очереди'); again(); }} />}
       {cancel && (
         <Sheet title="Отменить запись?" onClose={() => setCancel(null)}>
-          <p>{moment(cancel.starts_at, cancel.timezone)}, {cancel.master}.</p>
+          <p className="cap">{moment(cancel.starts_at, cancel.timezone)}, {cancel.master}.</p>
           <p>{Date.parse(cancel.starts_at) - Date.now() < 864e5 && cancel.status === 'booked' ? 'До визита меньше суток, это поздняя отмена. После двух поздних отмен или переносов новые записи подтверждает мастер.' : 'Время сразу предложим тем, кто ждёт.'}</p>
           <Button kind="danger" onClick={async () => { await api(`/bookings/${cancel.id}/cancel`, { method: 'POST' }); setCancel(null); toast('Запись отменена'); again(); }}>Отменить запись</Button>
           <Button kind="quiet" onClick={() => go(`/bookings/${cancel.id}/move`)}>Лучше перенести</Button>
@@ -543,7 +549,7 @@ export function Feedback() {
   return (
     <>
       <Title>Обратная связь</Title>
-      <Choice label="Тема" wrap value={topic} onChange={setTopic} options={Object.entries(TOPICS)} />
+      <Choice label="Тема" wrap tight value={topic} onChange={setTopic} options={Object.entries(TOPICS)} />
       <Field label="Сообщение"><textarea rows="5" maxLength="3000" value={text} onChange={(e) => setText(e.target.value)} /></Field>
       <Button disabled={!text.trim()} onClick={async () => {
         if (!(await ensure())) return;
@@ -573,7 +579,7 @@ export function Inbox() {
               const stale = offerId ? !offers.some((o) => o.id === offerId) : m.expires_at && Date.parse(m.expires_at) < Date.now();
               return (
                 <li key={m.id} className={m.kind === 'offer' && !stale ? 'hot' : ''}>
-                  <p>{m.text}</p>
+                  <p>{glue(m.text)}</p>
                   {m.buttons.length > 0 && !stale && (
                     <div className="row">{m.buttons.map((b) => (b.path
                       ? <Button key={b.text} kind="quiet" onClick={() => go(b.path)}>{b.text}</Button>

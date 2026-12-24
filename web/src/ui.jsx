@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { Component, createContext, useContext, useEffect, useId, useRef, useState } from 'react';
-import { addDays, dayText, go, weekday } from './lib.js';
+import { addDays, back, dayText, go, wasBack, weekday } from './lib.js';
 
 export const App = createContext(null);
 export const useApp = () => useContext(App);
@@ -61,19 +61,35 @@ export function State({ load, empty, children }) {
   return children(load.data);
 }
 
+const opened = new Set(); // какие строки были раскрыты, чтобы вернуть их по кнопке «назад»
 /** Строка мастера, которая раскрывается нажатием и закрывается вторым. Содержимое загружается при открытии. */
 export function Fold({ name, about, side, children }) {
-  const [open, setOpen] = useState(false);
+  const key = `${window.location.pathname} ${name}`;
+  const [open, setOpen] = useState(() => wasBack() && opened.has(key));
+  const toggle = () => { opened[open ? 'delete' : 'add'](key); setOpen(!open); };
   const id = useId();
   return (
     <li className="fold">
-      <h2><button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      <h2><button type="button" aria-expanded={open} aria-controls={id} onClick={toggle}>
         <span><b>{name}</b><small>{about}</small></span><span className="side">{side}</span><Icon name="back" />
       </button></h2>
       <div id={id} className="fold-body" hidden={!open}>{open && children}</div>
     </li>
   );
 }
+
+/** Переспрашиваем перед тем, что нельзя вернуть одним нажатием. */
+export function Confirm({ title, text, yes, no = 'Оставить', onYes, onClose }) {
+  return <Sheet title={title} onClose={onClose}><p>{text}</p><Button kind="danger" onClick={async () => { await onYes(); onClose(); }}>{yes}</Button><Button kind="quiet" onClick={onClose}>{no}</Button></Sheet>;
+}
+
+/** Пришло новое сообщение бота, значит, записи могли измениться: обновляем открытую страницу сами. */
+export function useFresh(reload) {
+  const { me } = useApp();
+  const seen = useRef(me?.unread || 0);
+  useEffect(() => { const n = me?.unread || 0; if (n > seen.current) reload(); seen.current = n; }, [me?.unread]);
+}
+const useTitle = (t) => useEffect(() => { document.title = `${[].concat(t).join('').replace(/\?$/, '')} | Успела`; return () => { document.title = 'Успела'; }; }, [[].concat(t).join('')]);
 
 export const Empty = ({ children }) => <div className="note empty">{children}</div>;
 
@@ -141,9 +157,9 @@ export function Field({ label, hint, children }) {
   return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
 }
 
-export function Choice({ options, value, onChange, label, wrap }) {
+export function Choice({ options, value, onChange, label, wrap, tight }) {
   return (
-    <div className={`choice ${wrap ? 'wrap' : ''}`} role="group" aria-label={label}>
+    <div className={`choice ${wrap ? 'wrap' : ''} ${tight ? 'tight' : ''}`} role="group" aria-label={label}>
       {options.map(([v, text]) => <button key={String(v)} type="button" aria-pressed={v === value} onClick={() => onChange(v)}>{text}</button>)}
     </div>
   );
@@ -151,15 +167,21 @@ export function Choice({ options, value, onChange, label, wrap }) {
 
 export const Rating = ({ value }) => <span className="stars" role="img" aria-label={`Оценка ${value} из 5`}>{[1, 2, 3, 4, 5].map((n) => <b key={n} className={n <= Math.round(value) ? 'on' : ''}>★</b>)}</span>;
 
-export const Title = ({ children, to, sub }) => (
-  <div className="title">
-    {to && <Link to={to} className="round" aria-label="Назад"><Icon name="back" /></Link>}
-    <div><h1>{children}</h1>{sub && <p>{sub}</p>}</div>
-  </div>
-);
+export function Title({ children, to, sub }) {
+  useTitle(children);
+  return (
+    <div className="title">
+      {to && <button type="button" className="round" aria-label="Назад" onClick={() => back(to)}><Icon name="back" /></button>}
+      <div><h1>{children}</h1>{sub && <p>{sub}</p>}</div>
+    </div>
+  );
+}
 
 /** Начало раздела: крупный заголовок, пояснение и поле под ним. */
-export const Hero = ({ children, sub, after }) => <div className="hero"><h1>{children}</h1>{sub && <p>{sub}</p>}{after}</div>;
+export function Hero({ children, sub, after }) {
+  useTitle(children);
+  return <div className="hero"><h1>{children}</h1>{sub && <p>{sub}</p>}{after}</div>;
+}
 
 /** Месяц. value — день или список дней. mark(iso) возвращает { className, note, disabled }. */
 export function Calendar({ today, value, onPick, mark, max }) {

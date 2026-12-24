@@ -26,33 +26,60 @@ export async function api(path, { method = 'GET', body, file } = {}) {
 }
 
 export function useLoad(path) {
-  const [s, set] = useState({ data: null, error: null, loading: Boolean(path) });
+  const [s, set] = useState({ data: null, error: null, loading: Boolean(path), from: null });
   const latest = useRef(0);
   const reload = useCallback(async () => {
     const n = ++latest.current;
-    if (!path) return set({ data: null, error: null, loading: false });
+    if (!path) return set({ data: null, error: null, loading: false, from: null });
     set((p) => ({ ...p, loading: true, error: null }));
     try {
       const data = await api(path);
-      if (n === latest.current) set({ data, error: null, loading: false });
+      if (n === latest.current) set({ data, error: null, loading: false, from: path });
     } catch (error) {
-      if (n === latest.current) set({ data: null, error, loading: false });
+      // Тихое обновление без связи не должно стирать то, что уже показано.
+      if (n === latest.current) set((p) => (p.data && p.from === path ? { ...p, loading: false } : { data: null, error, loading: false, from: null }));
     }
   }, [path]);
   useEffect(() => { reload(); return () => { latest.current += 1; }; }, [reload]);
-  return { ...s, reload, set: (data) => set({ data, error: null, loading: false }) };
+  // stale: на экране ещё ответ на прошлый вопрос, например время другого дня.
+  return { ...s, stale: Boolean(s.data && path && s.from !== path), reload, set: (data) => set({ data, error: null, loading: false, from: path }) };
 }
 
 // ---------- адреса ----------
 const listeners = new Set();
 const emit = () => listeners.forEach((f) => f());
-window.addEventListener('popstate', emit);
+let returned = false;
+/** Пришли сюда кнопкой «назад»: тогда возвращаем страницу такой, какой её оставили. */
+export const wasBack = () => returned;
+window.history.scrollRestoration = 'manual';
+const keepScroll = () => window.history.replaceState({ ...window.history.state, y: window.scrollY }, '');
+let settle = 0;
+window.addEventListener('scroll', () => { clearTimeout(settle); settle = setTimeout(keepScroll, 150); }, { passive: true });
+window.addEventListener('popstate', (e) => {
+  clearTimeout(settle);
+  returned = true;
+  emit();
+  // Список загружается не сразу, поэтому ждём, пока страница станет достаточно длинной.
+  const y = e.state?.y || 0; const href = window.location.href; const until = Date.now() + 2000;
+  let stop = false; const cancel = () => { stop = true; };
+  for (const x of ['touchstart', 'wheel', 'keydown']) window.addEventListener(x, cancel, { once: true, passive: true });
+  const step = () => {
+    if (stop || window.location.href !== href) return;
+    if (document.documentElement.scrollHeight >= y + window.innerHeight || Date.now() > until) window.scrollTo(0, y); else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+});
 export function go(to, { replace = false } = {}) {
-  window.history[replace ? 'replaceState' : 'pushState'](null, '', to);
+  clearTimeout(settle);
+  const n = window.history.state?.n || 0;
+  if (!replace) keepScroll();
+  window.history[replace ? 'replaceState' : 'pushState']({ n: replace ? n : n + 1 }, '', to);
+  returned = false;
   window.scrollTo(0, 0);
   emit();
 }
-export const back = (fallback = '/') => (window.history.length > 1 ? window.history.back() : go(fallback));
+/** Назад туда, откуда пришли. Если страницу открыли по ссылке, идём в её раздел. */
+export const back = (fallback = '/') => (window.history.state?.n ? window.history.back() : go(fallback));
 export function useLocation() {
   const href = useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f); }, () => window.location.pathname + window.location.search);
   const url = new URL(href, window.location.origin);
@@ -108,17 +135,19 @@ export async function smaller(file) {
 }
 
 // ---------- текст ----------
-export const rub = (n) => `${Number(n).toLocaleString('ru-RU')} ₽`;
+export const rub = (n) => `${Number(n).toLocaleString('ru-RU')}\u00a0₽`;
+/** Время и цена не отрываются от своих слов при переносе строки. */
+export const glue = (s) => s.replace(/ в (?=\d\d:)/g, ' в\u00a0').replace(/(\d) (?=₽|мин|ч\b)/g, '$1\u00a0');
 export const plural = (n, one, few, many) => {
   const a = Math.abs(n) % 100; const b = a % 10;
   return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many;
 };
-export const duration = (m) => [Math.floor(m / 60) && `${Math.floor(m / 60)} ч`, m % 60 && `${m % 60} мин`].filter(Boolean).join(' ');
+export const duration = (m) => [Math.floor(m / 60) && `${Math.floor(m / 60)}\u00a0ч`, m % 60 && `${m % 60}\u00a0мин`].filter(Boolean).join(' ');
 const fmt = (d, tz, o) => new Intl.DateTimeFormat('ru-RU', { timeZone: tz, ...o }).format(new Date(d));
 export const time = (d, tz) => fmt(d, tz, { hour: '2-digit', minute: '2-digit' });
 export const dayOf = (d, tz) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date(d));
 export const dayText = (iso, o = { weekday: 'short', day: 'numeric', month: 'long' }) => fmt(`${iso}T12:00:00Z`, 'UTC', o);
-export const moment = (d, tz) => `${dayText(dayOf(d, tz))} в\u00a0${time(d, tz)}`;
+export const moment = (d, tz) => `${dayText(dayOf(d, tz)).replace(/(\d) /, '$1\u00a0')} в\u00a0${time(d, tz)}`;
 export const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !Number.isNaN(Date.parse(`${s}T12:00:00Z`));
 export const localDay = (d) => dayOf(d);
 export const addDays = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);

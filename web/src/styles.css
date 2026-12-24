@@ -18,6 +18,7 @@ h3 { font-size: 17px; line-height: 1.3; font-weight: 600; }
 h2::first-letter, h3::first-letter, .big::first-letter, .offer-time::first-letter, .next b::first-letter, .cal-head strong::first-letter { text-transform: uppercase; }
 b, strong { font-weight: 600; }
 small { display: block; font-size: 14px; color: var(--brown); }
+p, small { text-wrap: pretty; }
 a { color: inherit; text-decoration-color: var(--coral); text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -49,7 +50,7 @@ button { cursor: pointer; }
 .tabs a[aria-current] { font-weight: 600; }
 .tabs a[aria-current] .icon path { fill: var(--coral); }
 
-.hero { padding: 14px 0 2px; display: grid; gap: 14px; }
+.hero { padding: 0 0 2px; display: grid; gap: 14px; }
 .hero > p { max-width: 34ch; }
 .offer-strip { text-decoration: none; display: flex; align-items: center; gap: 12px; background: var(--mint); border-radius: var(--r); padding: 14px 16px; font-weight: 600; }
 
@@ -80,6 +81,9 @@ input:not([type=checkbox]):not([type=file]), textarea, select { width: 100%; min
 .wheel span { display: grid; place-items: center; height: 46px; scroll-snap-align: center; font-size: 21px; }
 .wheel .on { font-size: 27px; font-weight: 600; }
 .wheel:focus-visible { outline: 0; } .wheel:focus-visible .on { box-shadow: inset 0 0 0 2px var(--focus); border-radius: 14px; }
+select { appearance: none; padding-right: 44px !important; text-overflow: ellipsis; background: var(--white) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23805841' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 14px center / 20px no-repeat !important; }
+input[type=date] { min-width: 0; height: 48px; -webkit-appearance: none; appearance: none; }
+input[type=date]::-webkit-date-and-time-value { text-align: left; }
 ::placeholder { color: var(--brown); opacity: 1; }
 textarea { resize: vertical; }
 input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--brown); flex: none; margin: 0; }
@@ -96,6 +100,8 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--brown); fl
 .choice button[aria-pressed=true] { font-weight: 600; border-color: var(--coral); }
 .choice.wrap button { padding: 6px 17px; border: 1px solid var(--edge); border-radius: 22px; background: none; }
 .choice.wrap button[aria-pressed=true] { background: var(--brown); border-color: var(--brown); color: var(--daffodil); }
+
+.choice.wrap.tight button { flex: 1 1 auto; padding-inline: 10px; }
 
 .kinds { display: flex; gap: 6px; overflow-x: auto; margin: 0 calc(var(--side) * -1); padding: 4px calc(var(--side) - 8px); scrollbar-width: none; }
 .kinds button { flex: none; min-width: 82px; padding: 0; border: 0; background: none; display: grid; justify-items: center; gap: 8px; font-size: 13px; }
@@ -130,6 +136,7 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--brown); fl
 .parts { display: grid; gap: 14px; }
 .part { display: grid; gap: 6px; }
 .part > span { color: var(--brown); font-size: 15px; }
+.stale { opacity: .45; }
 .strip { display: flex; gap: 6px; overflow-x: auto; margin: 0 calc(var(--side) * -1); padding: 3px var(--side); scrollbar-width: none; }
 .strip button { flex: none; width: 60px; padding: 11px 0 9px; display: grid; justify-items: center; border: 0; border-radius: 18px; background: none; }
 .strip span { font-size: 14px; } .strip b { font-size: 21px; line-height: 1.3; } .strip small { font-size: 12.5px; }
@@ -138,7 +145,8 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--brown); fl
 .strip button[aria-pressed=true] { background: var(--brown); color: var(--daffodil); box-shadow: none; } .strip [aria-pressed=true] small { color: inherit; }
 
 .day-block { display: grid; gap: 12px; margin-top: 8px; }
-.day-block > h2 .muted { font: 400 15px "Onest Variable", sans-serif; white-space: nowrap; }
+.count { font-size: 15px; margin-top: -8px; }
+.cap::first-letter { text-transform: uppercase; }
 .fold + .fold, .price li + li, .wait-days li + li, .queue li + li, .share + .share, .past-list li + li, .reviews li + li, .inbox li + li { border-top: 1px solid var(--line); }
 .fold > h2 { font: inherit; letter-spacing: 0; }
 .fold > h2 button { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto 20px; align-items: center; gap: 12px; padding: 16px 0; border: 0; background: none; text-align: left; }
@@ -205,7 +213,7 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--brown); fl
 .badge { justify-self: start; background: var(--white); border-radius: 13px; padding: 4px 12px; font-size: 14px; font-weight: 600; }
 .wait-days li { display: flex; justify-content: space-between; align-items: center; min-height: 52px; }
 .wait-days .round { margin-right: -10px; }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: end; }
 .visit-body .badge { display: inline-block; margin: 4px 0; }
 .who-name.link, .queue .link { font-weight: 600; text-align: left; min-width: 44px; }
 .queue .link { margin: -10px 0 -8px; display: block; }
@@ -221,13 +229,15 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--brown); fl
 .offer-time { font: 400 36px/1.08 var(--display); }
 .offer .timer b { font-size: 22px; }
 .past-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; }
+.past-list li > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .past-list li > :last-child { flex: none; }
 .reviews li, .inbox li { padding: 16px 0; display: grid; gap: 7px; }
 .reviews .btn { justify-self: start; }
+.fold-body .reviews li:first-child { padding-top: 4px; } .fold-body .reviews li:last-child { padding-bottom: 0; }
 .inbox p { white-space: pre-line; }
 .inbox .hot { background: var(--mint); margin: 0 calc(var(--side) * -1); padding-inline: var(--side); }
 .stars b { color: #dcc6ba; font-weight: 400; } .stars b.on { color: var(--brown); }
-.rate { display: flex; gap: 4px; }
+.rate { display: flex; gap: 4px; margin-left: -10px; }
 .rate button { width: 54px; height: 54px; background: none; border: 0; padding: 0; color: var(--brown); }
 .rate .icon { width: 44px; height: 44px; stroke-width: 1.2; }
 .rate .on path { fill: var(--coral); }
@@ -280,6 +290,9 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--brown); fl
 .loading i:nth-child(2) { animation-delay: .2s; } .loading i:nth-child(3) { animation-delay: .4s; }
 @keyframes open { 30% { background: var(--coral); } }
 
+.note.empty .title { margin-top: -14px; } /* заголовок на той же высоте, что в других разделах */
+@media (max-width: 699px) { html:has(dialog[open]) { overflow: hidden; } }
+
 /* ---------- первый экран: окно с цветными стёклами ---------- */
 .welcome { min-height: 100dvh; max-width: 640px; margin: auto; padding: 14px 24px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
 .welcome .logo { margin: 0; padding: 0; font-size: 27px; }
@@ -295,5 +308,5 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--brown); fl
 .role.main { background: var(--coral); border-color: var(--coral); color: var(--ink); }
 
 @media (min-width: 640px) { .kinds { flex-wrap: wrap; } }
-@media (max-width: 350px) { .masters h2 { grid-column: 1 / -1; } .masters .who p { grid-column: 1; grid-row: 2 / span 2; } :root { --side: 16px; } h1 { font-size: 32px; } .window { min-height: 120px; } .tabs a { font-size: 10.5px; } .btn { padding-inline: 16px; } .btn-text { padding-inline: 0; } .choice:not(.wrap) { gap: 14px; font-size: 15px; } .intervals .time { width: 92px; } .welcome { gap: 10px; padding-inline: 18px; } .window p { font-size: 11.5px; } .window { margin: 0 0 4px; } }
+@media (max-width: 350px) { .masters h2 { grid-column: 1 / -1; } .masters .who p { grid-column: 1; grid-row: 2 / span 2; } :root { --side: 16px; } h1 { font-size: 32px; } .sheet h2 { font-size: 22px; } .pair { gap: 8px; } .pair input:not([type=checkbox]), .pair .time { padding-inline: 11px !important; } .window { min-height: 120px; } .tabs a { font-size: 10.5px; } .btn { padding-inline: 16px; } .btn-text { padding-inline: 0; } .choice:not(.wrap) { gap: 14px; font-size: 15px; } .intervals .time { width: 92px; } .welcome { gap: 10px; padding-inline: 18px; } .window p { font-size: 11.5px; } .window { margin: 0 0 4px; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

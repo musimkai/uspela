@@ -59,7 +59,7 @@ export async function createApp({ core, config, logger = false }) {
   app.get('/healthz', async () => { await pool.query('SELECT 1'); return { ok: true }; });
 
   await app.register(async (api) => {
-    await api.register(rateLimit, { max: 240, timeWindow: '1 minute', keyGenerator: ipOf });
+    await api.register(rateLimit, { max: 600, timeWindow: '1 minute', keyGenerator: ipOf });
     api.decorateRequest('user', null);
     api.addHook('onRequest', async (req) => {
       req.token = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1];

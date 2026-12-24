@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { addDays, api, copy, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, smaller, time, useLoad, waitText, weekday } from './lib.js';
 import { Sign } from './art.jsx';
-import { Button, Calendar, Choice, Empty, Field, Link, Sheet, State, TimeField, Title, useApp } from './ui.jsx';
+import { kindText } from './client.jsx';
+import { Button, Calendar, Choice, Confirm, Empty, Field, Link, Sheet, State, TimeField, Title, useApp, useFresh } from './ui.jsx';
 
 const useCabinet = () => useLoad('/master');
 const ZONES = [['Europe/Kaliningrad', 'Калининград (МСК−1)'], ['Europe/Moscow', 'Москва'], ['Europe/Samara', 'Самара (МСК+1)'], ['Asia/Yekaterinburg', 'Екатеринбург (МСК+2)'], ['Asia/Omsk', 'Омск (МСК+3)'], ['Asia/Novosibirsk', 'Новосибирск (МСК+4)'], ['Asia/Irkutsk', 'Иркутск (МСК+5)'], ['Asia/Yakutsk', 'Якутск (МСК+6)'], ['Asia/Vladivostok', 'Владивосток (МСК+7)'], ['Asia/Magadan', 'Магадан (МСК+8)'], ['Asia/Kamchatka', 'Камчатка (МСК+9)']];
@@ -34,7 +35,7 @@ function PlaceForm({ m, onSaved, button = 'Сохранить' }) {
           <Field label="Как найти" hint="Тоже приходит только после записи"><textarea rows="2" value={f.directions} onChange={on('directions')} /></Field>
         </>
       )}
-      <Field label="Телеграм-канал, если есть"><input value={f.channel} onChange={on('channel')} placeholder="@vash_kanal" autoCapitalize="none" /></Field>
+      <Field label="Телеграм-канал, если есть"><input value={f.channel} onChange={on('channel')} placeholder="Например, @vash_kanal" autoCapitalize="none" /></Field>
       <Field label="Часовой пояс"><select value={f.timezone} onChange={on('timezone')}>{ZONES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></Field>
       <Button onClick={async () => onSaved(await api('/master/place', { method: 'PUT', body: f }))}>{button}</Button>
     </>
@@ -50,7 +51,7 @@ function ServiceSheet({ service, onClose, onSaved }) {
   return (
     <Sheet title={service.id ? 'Услуга' : 'Новая услуга'} onClose={onClose}>
       <Field label="Вид"><select value={f.categoryId} onChange={on('categoryId')}>{config.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-      <Field label="Название"><input value={f.name} onChange={on('name')} placeholder="Маникюр с покрытием" maxLength="80" /></Field>
+      <Field label="Название"><input value={f.name} onChange={on('name')} placeholder="Например, маникюр с покрытием" maxLength="80" /></Field>
       <Field label="Цена, ₽"><input inputMode="numeric" value={f.price} onChange={(e) => set({ ...f, price: e.target.value.replace(/\D/g, '') })} /></Field>
       <Field label="Сколько длится" hint="Только сама работа. Перерыв между визитами задаётся в «Окошках»"><select value={f.minutes} onChange={on('minutes')}>{options.map((n) => <option key={n} value={n}>{duration(n)}</option>)}</select></Field>
       <Button disabled={!f.name.trim() || f.price === ''} onClick={save}>Сохранить услугу</Button>
@@ -63,6 +64,7 @@ function ServicesEditor({ m, onSaved }) {
   const { config, toast } = useApp();
   const [edit, setEdit] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [drop, setDrop] = useState(null);
   const upload = async (e) => {
     const files = [...e.target.files];
     e.target.value = '';
@@ -74,18 +76,25 @@ function ServicesEditor({ m, onSaved }) {
     <>
       <h2>Прайс</h2>
       {m.services.length ? (
-        <ul className="price">{m.services.map((s) => <li key={s.id}><button type="button" onClick={() => setEdit(s)}><span><b>{s.name}</b><small>{config.categories.find((c) => c.id === s.categoryId)?.name}, {duration(s.minutes)}</small></span><span>{rub(s.price)}</span></button></li>)}</ul>
+        <ul className="price">{m.services.map((s) => <li key={s.id}><button type="button" onClick={() => setEdit(s)}><span><b>{s.name}</b><small>{kindText(config, s)}</small></span><span>{rub(s.price)}</span></button></li>)}</ul>
       ) : <p className="muted">Добавьте всё, что вы делаете. Одна клиентка сможет выбрать несколько услуг за визит.</p>}
       <Button kind={m.services.length ? 'quiet' : 'primary'} onClick={() => setEdit({})}>Добавить услугу</Button>
       <h2>Фото работ</h2>
       {!m.photos.length && <p className="muted">Нужно хотя бы одно фото. Первое станет обложкой.</p>}
-      <div className="gallery edit">{m.photos.map((p, i) => <figure key={p.id}><img src={p.small} alt={`Работа ${i + 1}`} /><Button kind="quiet" onClick={async () => onSaved(await api(`/master/photos/${p.id}`, { method: 'DELETE' }))}>Убрать</Button></figure>)}</div>
+      <div className="gallery edit">{m.photos.map((p, i) => <figure key={p.id}><img src={p.small} alt={`Работа ${i + 1}`} /><Button kind="quiet" onClick={() => setDrop(p)}>Убрать</Button></figure>)}</div>
       <label className={`btn btn-quiet upload ${uploading ? 'busy' : ''}`}>{uploading ? 'Загружаем…' : 'Загрузить фото'}<input type="file" accept="image/*" multiple disabled={uploading} onChange={upload} /></label>
+      {drop && <Confirm title="Убрать фото?" text={m.photos.length === 1 ? 'Это последнее фото. Без него страницу нельзя опубликовать.' : 'Вернуть его можно, только загрузив заново.'} yes="Убрать фото" onClose={() => setDrop(null)} onYes={async () => onSaved(await api(`/master/photos/${drop.id}`, { method: 'DELETE' }))} />}
       {edit && <ServiceSheet service={edit} onClose={() => setEdit(null)} onSaved={(d) => { onSaved(d); setEdit(null); }} />}
     </>
   );
 }
 
+/** Следующий отрезок начинается через час после прошлого, чтобы они не пересекались. */
+const nextInterval = (list) => {
+  if (!list.length) return ['10:00', '18:00'];
+  const from = Math.max(...list.map(([, b]) => minutesOf(b))) + 60;
+  return from <= 1380 ? [hhmmOf(from), hhmmOf(Math.min(from + 180, 1440))] : null;
+};
 const Intervals = ({ list, onChange }) => (
   <div className="intervals">
     {list.map(([a, b], i) => (
@@ -96,7 +105,7 @@ const Intervals = ({ list, onChange }) => (
         {list.length > 1 && <button type="button" className="link" onClick={() => onChange(list.filter((_, j) => j !== i))}>Убрать</button>}
       </div>
     ))}
-    <button type="button" className="link" onClick={() => onChange([...list, list.length ? ['14:00', '18:00'] : ['10:00', '18:00']])}>{list.length ? 'Добавить время после перерыва' : 'Добавить рабочее время'}</button>
+    {nextInterval(list) && <button type="button" className="link" onClick={() => onChange([...list, nextInterval(list)])}>{list.length ? 'Добавить время после перерыва' : 'Добавить рабочее время'}</button>}
   </div>
 );
 
@@ -263,6 +272,8 @@ export function MasterBookings() {
   const [manual, setManual] = useState(false);
   const [cancel, setCancel] = useState(null);
   const [client, setClient] = useState(null);
+  const [absent, setAbsent] = useState(null);
+  useFresh(() => load.reload());
   useEffect(() => { if (m && m.status === 'draft' && m.missing.profile) go('/master/setup', { replace: true }); }, [m]);
   const act = async (b, what, body) => { await api(`/master/bookings/${b.id}/${what}`, { method: 'POST', body }); load.reload(); };
   return (
@@ -291,12 +302,12 @@ export function MasterBookings() {
                           <p>{b.services}, {rub(b.total)}</p>
                           {b.client_address && <p className="muted">{b.client_address}</p>}
                           {b.comment && <p className="muted">«{b.comment}»</p>}
-                          <p className="muted">{[KIND[b.source], b.client_confirmed_at && 'подтвердила визит', b.blocked && 'новые записи закрыты', b.status === 'no_show' && 'не пришла', b.no_show_disputed_at && 'пишет, что была на визите'].filter(Boolean).join(', ')}</p>
+                          <p className="muted cap">{[KIND[b.source], b.client_confirmed_at && 'подтвердила визит', b.blocked && 'новые записи закрыты', b.status === 'no_show' && 'не пришла', b.no_show_disputed_at && 'пишет, что была на визите'].filter(Boolean).join(', ')}</p>
                           {b.status === 'booked' && !started && b.client_id && b.reminded_at && !b.client_confirmed_at && <p className="badge">Не подтвердила визит</p>}
                           <div className="row">
                             {b.status === 'pending' && !started && <><Button onClick={() => act(b, 'approve')}>Подтвердить</Button><Button kind="quiet" onClick={() => act(b, 'cancel', { closeTime: false, pendingOnly: true })}>Отказать</Button></>}
                             {b.status === 'booked' && !started && <Button kind="text" onClick={() => setCancel(b)}>Отменить</Button>}
-                            {started && ['booked', 'done'].includes(b.status) && !b.no_show_disputed_at && Date.now() - Date.parse(b.ends_at) < 864e5 && <Button kind="quiet" onClick={async () => { await act(b, 'no-show'); toast('Отметили неявку'); }}>Не пришла</Button>}
+                            {started && ['booked', 'done'].includes(b.status) && !b.no_show_disputed_at && Date.now() - Date.parse(b.ends_at) < 864e5 && <Button kind="quiet" onClick={() => setAbsent(b)}>Не пришла</Button>}
                           </div>
                         </div>
                       </article>
@@ -308,10 +319,11 @@ export function MasterBookings() {
             }}
           </State>
           {client && <ClientSheet id={client} onClose={() => setClient(null)} onChange={load.reload} />}
+          {absent && <Confirm title="Клиентка не пришла?" text={`${absent.client}, ${moment(absent.starts_at, m.timezone)}. ${absent.client_id ? 'Она получит сообщение и сможет ответить, что была. ' : ''}Из кабинета эту отметку не снять.`} yes="Отметить неявку" no="Не отмечать" onClose={() => setAbsent(null)} onYes={async () => { await act(absent, 'no-show'); toast('Отметили неявку'); }} />}
           {manual && <ManualSheet m={m} onClose={() => setManual(false)} onDone={() => { setManual(false); toast('Запись внесена'); load.reload(); }} />}
           {cancel && (
             <Sheet title="Отменить запись?" onClose={() => setCancel(null)}>
-              <p>{cancel.client}, {time(cancel.starts_at, m.timezone)}, {cancel.services}. {cancel.source !== 'manual' && 'Клиентке сразу придёт сообщение.'}</p>
+              <p>{cancel.client}, {moment(cancel.starts_at, m.timezone)}, {cancel.services}. {cancel.source !== 'manual' && 'Клиентке сразу придёт сообщение.'}</p>
               <Button kind="danger" onClick={async () => { await act(cancel, 'cancel', { closeTime: true }); setCancel(null); toast('Запись отменена, время закрыто'); }}>Отменить и закрыть время</Button>
               <Button kind="quiet" onClick={async () => { await act(cancel, 'cancel', { closeTime: false }); setCancel(null); toast('Запись отменена, время предложим очереди'); }}>Отменить и отдать время другим</Button>
             </Sheet>
@@ -372,7 +384,7 @@ function ManualSheet({ m, onClose, onDone }) {
       <Field label="Имя клиентки"><input value={f.name} onChange={on('name')} maxLength="80" /></Field>
       <Field label="Телефон, если нужен"><input type="tel" value={f.phone} onChange={on('phone')} maxLength="30" /></Field>
       <ul className="price">{m.services.map((s) => <li key={s.id}><label><input type="checkbox" checked={ids.includes(s.id)} onChange={() => setIds(ids.includes(s.id) ? ids.filter((x) => x !== s.id) : [...ids, s.id])} /><span><b>{s.name}</b><small>{duration(s.minutes)}</small></span><span>{rub(s.price)}</span></label></li>)}</ul>
-      <div className="row"><Field label="День"><input type="date" min={m.today} value={date} onChange={(e) => setDate(e.target.value)} /></Field><Field label="Время"><TimeField label="Время" value={hhmm} onChange={setTime} /></Field></div>
+      <div className="pair"><Field label="День"><input type="date" min={m.today} value={date} onChange={(e) => setDate(e.target.value)} /></Field><Field label="Время"><TimeField label="Время" value={hhmm} onChange={setTime} /></Field></div>
       <Field label="Комментарий"><input value={f.comment} onChange={on('comment')} maxLength="500" /></Field>
       <Button disabled={!f.name.trim() || !ids.length || !date || !hhmm} onClick={save}>Внести запись</Button>
     </Sheet>
@@ -426,7 +438,7 @@ export function MasterWaitlist() {
         {(list) => [...new Set(list.map((w) => w.date))].map((d) => {
           const day = list.filter((w) => w.date === d);
           return (
-            <section key={d} className="day-block"><h2>{dayText(d, { weekday: 'long', day: 'numeric', month: 'long' })} <span className="muted">{day.length} {plural(day.length, 'клиентка', 'клиентки', 'клиенток')}</span></h2>
+            <section key={d} className="day-block"><h2>{dayText(d, { weekday: 'long', day: 'numeric', month: 'long' })}</h2><p className="count">{day.length} {plural(day.length, 'клиентка', 'клиентки', 'клиенток')}</p>
               <ol className="queue">{day.map((w) => <li key={w.id}><button type="button" className="link" onClick={() => setClient(w.client_id)}>{w.client}</button><small>{w.services}, {duration(w.minutes)}, {waitText(w)}</small>{w.offered && <span className="badge">Предложили окошко</span>}</li>)}</ol>
             </section>
           );

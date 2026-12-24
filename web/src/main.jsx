@@ -9,7 +9,7 @@ import { AllReviews, Feedback, Inbox, MasterPage, Move, MyBookings, OpenWindows,
 import { MasterBookings, MasterProfile, MasterServices, MasterWaitlist, MasterWindows, Setup } from './master.jsx';
 
 const Consent = ({ value, onChange }) => (
-  <label className="consent"><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} /><span>Согласна на обработку данных. <a href="/policy" target="_blank">Что мы храним и зачем</a></span></label>
+  <label className="consent"><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} /><span>Даю согласие на обработку данных. <a href="/policy" target="_blank">Что мы храним и зачем</a></span></label>
 );
 
 /** Вход и согласие в одном окне. Показываем, только когда они действительно нужны. */
@@ -120,7 +120,7 @@ function Profile() {
     <>
       <Title>Профиль</Title>
       <Field label="Имя"><input value={name} onChange={(e) => setName(e.target.value)} maxLength="80" autoComplete="name" /></Field>
-      <Field label="Телефон" hint="Нужен для срочных СМС, если мессенджеры не работают. Его видит мастер, к которому вы записаны"><input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+7 900 000-00-00" autoComplete="tel" /></Field>
+      <Field label="Телефон" hint="Нужен для срочных СМС, если мессенджеры не работают. Его видит мастер, к которому вы записаны"><input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Например, +7 900 000-00-00" autoComplete="tel" /></Field>
       <Button onClick={async () => { await api('/me', { method: 'PATCH', body: { name, phone } }); await refresh(); toast('Сохранено'); }}>Сохранить</Button>
       <h2>Куда присылать сообщения</h2>
       {[['max', 'MAX'], ['telegram', 'Telegram']].filter(([k]) => config[k]).map(([k, t]) => {
@@ -193,8 +193,8 @@ function Admin() {
           </>
         )}
       </State>
-      {reject && <Sheet title={`${reject.firstName} ${reject.lastName}`} onClose={() => setReject(null)}><Field label="Почему скрываем. Мастер увидит этот текст"><textarea rows="3" value={text} onChange={(e) => setText(e.target.value)} /></Field><Button disabled={!text.trim()} onClick={() => send(`/admin/masters/${reject.id}`, { status: 'hidden', reason: text })}>Скрыть страницу</Button></Sheet>}
-      {answer && <Sheet title="Ответ" onClose={() => setAnswer(null)}><p>{answer.text}</p><Field label="Ответ"><textarea rows="4" value={text} onChange={(e) => setText(e.target.value)} /></Field><Button disabled={!text.trim()} onClick={() => send(`/admin/feedback/${answer.id}`, { reply: text })}>Отправить ответ</Button></Sheet>}
+      {reject && <Sheet title={`${reject.firstName} ${reject.lastName}`} onClose={() => { setReject(null); setText(''); }}><Field label="Почему скрываем. Мастер увидит этот текст"><textarea rows="3" value={text} onChange={(e) => setText(e.target.value)} /></Field><Button disabled={!text.trim()} onClick={() => send(`/admin/masters/${reject.id}`, { status: 'hidden', reason: text })}>Скрыть страницу</Button></Sheet>}
+      {answer && <Sheet title="Ответ" onClose={() => { setAnswer(null); setText(''); }}><p>{answer.text}</p><Field label="Ответ"><textarea rows="4" value={text} onChange={(e) => setText(e.target.value)} /></Field><Button disabled={!text.trim()} onClick={() => send(`/admin/feedback/${answer.id}`, { reply: text })}>Отправить ответ</Button></Sheet>}
     </>
   );
 }
@@ -228,9 +228,9 @@ function Toasts({ list }) {
   return <div ref={ref} popover="manual" className="toasts" role="status">{list.map((t) => <p key={t.id} className={t.kind}>{t.text}</p>)}</div>;
 }
 
-function Gate({ role, text }) {
+function Gate({ role, title, text }) {
   const { ensure } = useApp();
-  return <Empty><p>{text}</p><Button onClick={() => ensure(role)}>{role ? 'Стать мастером' : 'Войти'}</Button></Empty>;
+  return <Empty><Title>{title}</Title><p>{text}</p><Button onClick={() => ensure(role)}>{role ? 'Стать мастером' : 'Войти'}</Button></Empty>;
 }
 
 function Root() {
@@ -309,9 +309,9 @@ function Root() {
     const tabs = isMaster && (inMaster || ['/profile', '/inbox', '/admin'].includes(path)) ? MASTER_TABS : CLIENT_TABS;
     const cabinet = tabs === MASTER_TABS;
     const view = match(ROUTES, path)
-      || (match(PRIVATE, path) && (me ? match(PRIVATE, path) : <Gate text="Войдите, чтобы увидеть этот раздел." />))
-      || (match(MASTER, path) && (isMaster ? match(MASTER, path) : <Gate role="master" text="Это кабинет мастера." />))
-      || <Empty><p>Такой страницы нет.</p><Button onClick={() => go('/')}>На главную</Button></Empty>;
+      || (match(PRIVATE, path) && (me ? match(PRIVATE, path) : <Gate title="Нужен вход" text="Войдите, чтобы увидеть этот раздел." />))
+      || (match(MASTER, path) && (isMaster ? match(MASTER, path) : <Gate role="master" title="Кабинет мастера" text="Он откроется, когда вы станете мастером." />))
+      || <Empty><Title>Такой страницы нет</Title><Button onClick={() => go('/')}>На главную</Button></Empty>;
     body = (
       <>
         <header className="top">
