@@ -71,12 +71,15 @@ test('Telegram: вебхук, кнопки мини-приложения, пов
   assert.equal((await post(hook)).statusCode, 200);
   const sent = calls.filter((c) => c.url.endsWith('/sendMessage'));
   assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.link_preview_options.is_disabled, true);
   assert.equal(sent[0].body.reply_markup.inline_keyboard[1][0].web_app.url, 'https://uspela.example/start/master');
   status = 400;
   const failed = await tg.start(dialog, app, console).catch((e) => e);
   assert.ok(!inspect(failed, { depth: 9 }).includes(hook), 'секрет не попадает в журнал');
   status = 403;
-  await assert.rejects(tg.send('9', { text: 'x' }), { kind: BLOCKED });
+  const refused = await tg.send('9', { text: 'личное сообщение' }).catch((e) => e);
+  assert.equal(refused.kind, BLOCKED);
+  assert.ok(!inspect(refused, { depth: 9 }).includes('личное'), 'текст сообщения не попадает в журнал');
   status = 200;
 });
 

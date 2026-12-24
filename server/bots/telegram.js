@@ -8,9 +8,10 @@ export function createTelegram({ token, apiUrl, publicUrl, secret: rawSecret }) 
   const secret = createHash('sha256').update(rawSecret).digest('hex');
   const bot = new Bot(token, { client: { apiRoot: apiUrl } });
   // Внутри сетевой ошибки лежит адрес запроса вместе с токеном. В журнал он попасть не должен.
-  bot.api.config.use(async (prev, ...args) => {
+  bot.api.config.use(async (prev, method, payload, signal) => {
     try {
-      return await prev(...args);
+      // Ссылка в чужом имени или комментарии не должна разворачиваться в большую картинку.
+      return await prev(method, method === 'sendMessage' ? { link_preview_options: { is_disabled: true }, ...payload } : payload, signal);
     } catch (e) {
       if (e instanceof HttpError) e.error = new Error(e.error?.code || 'нет связи с Telegram');
       throw e;
@@ -36,7 +37,7 @@ export function createTelegram({ token, apiUrl, publicUrl, secret: rawSecret }) 
       const r = await dialog.start('telegram', from(ctx), ctx.match);
       await ctx.reply(r.text, markup(r.buttons));
     });
-    // Номер нужен для ADMINS: так назначают проверяющего.
+    // Номер нужен для ADMINS: так назначают администратора.
     priv.command('id', (ctx) => ctx.reply(`Ваш номер: telegram:${ctx.from.id}`));
     priv.on('callback_query:data', async (ctx) => {
       const r = await dialog.press('telegram', from(ctx), ctx.callbackQuery.data);
@@ -48,7 +49,7 @@ export function createTelegram({ token, apiUrl, publicUrl, secret: rawSecret }) 
       const r = await dialog.hello('telegram', from(ctx));
       await ctx.reply(r.text, markup(r.buttons));
     });
-    bot.catch((e) => log.error(e.error));
+    bot.catch(({ error }) => { delete error.payload; log.error(error); }); // в payload текст сообщения
   }
 
   return {
@@ -57,6 +58,7 @@ export function createTelegram({ token, apiUrl, publicUrl, secret: rawSecret }) 
         await bot.api.sendMessage(chatId, text, markup(buttons), AbortSignal.timeout(15_000));
       } catch (e) {
         if (e instanceof GrammyError) {
+          delete e.payload; // там текст сообщения и адресат, в журнале им не место
           if (e.error_code === 403) e.kind = BLOCKED;
           else if (e.error_code === 400) e.kind = REJECTED;
         }
