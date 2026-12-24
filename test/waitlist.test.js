@@ -93,6 +93,7 @@ test('5. Сервер перезапустился во время ожидан�
     await jobs.start({ ...core.handlers, sweep: async () => {} }); // проверяем именно таймер, без страховки
     return { jobs, core };
   };
+  await t.pool.query('DROP SCHEMA IF EXISTS pgboss CASCADE'); // задачи прошлых запусков встали бы в очередь первыми
   let s = await boot(day(0), { holdUntil: () => new Date(Date.now() + 2000) });
   const master = await makeMaster(t, { windows: { [day(5)]: [['15:00', '17:00']] } });
   const [anya, vika, sonya] = await Promise.all(['Аня', 'Вика', 'Соня'].map((n) => makeClient(t, n)));

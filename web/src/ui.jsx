@@ -1,5 +1,4 @@
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
-import { Sticker } from './art.jsx';
 import { addDays, dayText, go, weekday } from './lib.js';
 
 export const App = createContext(null);
@@ -18,6 +17,7 @@ const PATHS = {
   back: 'M15 5l-7 7 7 7',
   pin: 'M12 21s7-6.200 7-11a7 7 0 1 0-14 0c0 4.800 7 11 7 11ZM12 12.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5Z',
   close: 'M6 6l12 12M18 6 6 18',
+  check: 'm5 12.5 4.500 4.500L19 7.500',
 };
 export const Icon = ({ name }) => (
   <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[name]} /></svg>
@@ -64,7 +64,7 @@ export function Fold({ name, about, side, children }) {
   );
 }
 
-export const Empty = ({ children, art = 'mirror' }) => <div className="note empty"><Sticker name={art} /><div>{children}</div></div>;
+export const Empty = ({ children }) => <div className="note empty">{children}</div>;
 
 export function Sheet({ title, onClose, children }) {
   const ref = useRef(null);
@@ -100,10 +100,8 @@ export const Title = ({ children, to, sub }) => (
   </div>
 );
 
-/** Розовое или тёмное начало раздела. script — строка рукописным шрифтом. */
-export const Hero = ({ children, script, sub, art, dark, after }) => (
-  <div className={`hero ${dark ? 'dark' : ''}`}><h1>{children}{script && <> <span className="script">{script}</span></>}</h1>{sub && <p>{sub}</p>}{art && <Sticker name={art} />}{after}</div>
-);
+/** Цветное поле в начале раздела. tone: pink или mint. */
+export const Hero = ({ children, sub, tone, after }) => <div className={`hero ${tone || ''}`}><h1>{children}</h1>{sub && <p>{sub}</p>}{after}</div>;
 
 /** Месяц. value — день или список дней. mark(iso) возвращает { className, note, disabled }. */
 export function Calendar({ today, value, onPick, mark, max }) {

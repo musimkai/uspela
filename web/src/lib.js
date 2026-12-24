@@ -71,7 +71,7 @@ export function messengerLogin() {
     post('web_app_ready');
     post('web_app_expand');
     // Рама Telegram в цвет шапки.
-    for (const e of ['web_app_set_header_color', 'web_app_set_background_color', 'web_app_set_bottom_bar_color']) post(e, { color: '#2b1512' });
+    for (const e of ['web_app_set_header_color', 'web_app_set_background_color', 'web_app_set_bottom_bar_color']) post(e, { color: '#fffcdd' });
     return { messenger: 'telegram', initData: p.get('tgWebAppData') };
   }
   if (p.get('WebAppData')) {
@@ -124,4 +124,7 @@ export const waitText = ({ time_from: from, time_to: to }) => {
   const end = clockText(to % 30 === 29 ? to + 1 : to);
   return `начало ${[from > 0 && `с ${clockText(from)}`, to < 1440 && `до ${end}`].filter(Boolean).join(' ')}`;
 };
+/** Время по частям дня, пустые части пропускаем. */
+export const dayParts = (starts, tz) => [['Утро', 0, 12], ['День', 12, 17], ['Вечер', 17, 24]]
+  .map(([name, a, b]) => [name, starts.filter((s) => { const h = Number(time(s, tz).slice(0, 2)); return h >= a && h < b; })]).filter(([, list]) => list.length);
 export const relativeDay = (iso, today) => (iso === today ? 'Сегодня' : iso === addDays(today, 1) ? 'Завтра' : null);

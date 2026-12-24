@@ -1,11 +1,8 @@
 import '@fontsource-variable/onest';
-import '@fontsource-variable/noto-serif-display/standard-italic.css';
-import '@fontsource/great-vibes/400.css';
 import './styles.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, dayText, go, hasToken, messengerLogin, setToken, useLoad, useLocation } from './lib.js';
-import { Sticker } from './art.jsx';
 import { App, Button, Empty, Field, Icon, Link, Sheet, State, Title, useApp } from './ui.jsx';
 import { AllReviews, Feedback, Inbox, MasterPage, Move, MyBookings, OpenWindows, Review, Search } from './client.jsx';
 import { MasterBookings, MasterProfile, MasterServices, MasterWaitlist, MasterWindows, Setup } from './master.jsx';
@@ -81,13 +78,11 @@ function Welcome() {
   return (
     <main className="welcome">
       <p className="logo">Успела</p>
-      <div className="scene" aria-hidden="true">
-        <div className="view"><span className="script">сегодня</span><b>12:30</b></div>
-        <img src="/art/arch.webp" alt="" />
-        <Sticker name="polish" className="s1" /><Sticker name="lipstick" className="s2" /><Sticker name="bow" className="s3" /><Sticker name="scissors" className="s4" /><Sticker name="heart" className="s5" />
+      <p className="sample" aria-hidden="true"><b>12:30</b>освободилось</p>
+      <div className="promise">
+        <h1>Окошко найдётся</h1>
+        <p>Запись к мастерам красоты. Если время занято, бот сам напишет, когда оно освободится.</p>
       </div>
-      <h1>Окошко <span className="script">найдётся</span></h1>
-      <p>Запись к мастерам красоты. Если время занято, бот сам напишет, когда оно освободится.</p>
       <button type="button" className="role main" onClick={() => { setGuest(); go('/', { replace: true }); }}><b>Я клиентка</b><span>Найти мастера, посмотреть прайс и записаться</span></button>
       <button type="button" className="role" onClick={async () => { if (await ensure('master')) go('/master'); }}><b>Я мастер</b><span>Выложить окошки, прайс и работы</span></button>
     </main>
@@ -234,7 +229,7 @@ function Toasts({ list }) {
 
 function Gate({ role, text }) {
   const { ensure } = useApp();
-  return <Empty art={role ? 'scissors' : 'heart'}><p>{text}</p><Button onClick={() => ensure(role)}>{role ? 'Стать мастером' : 'Войти'}</Button></Empty>;
+  return <Empty><p>{text}</p><Button onClick={() => ensure(role)}>{role ? 'Стать мастером' : 'Войти'}</Button></Empty>;
 }
 
 function Root() {
@@ -323,7 +318,7 @@ function Root() {
           {config.demo && <p className="demo">Тестовая версия, мастера придуманы</p>}
         </header>
         <main className="page" key={path}>
-          {offers.length > 0 && path !== '/bookings' && <Link to="/bookings" className="offer-strip"><img src="/art/envelope.webp" alt="" /><span>Вам письмо: держим для вас окошко. Ответьте, пока оно ваше</span></Link>}
+          {offers.length > 0 && path !== '/bookings' && <Link to="/bookings" className="offer-strip"><Icon name="window" /><span>Держим для вас окошко. Ответьте, пока оно ваше</span></Link>}
           {view}
         </main>
         <nav className="tabs" aria-label="Разделы">{tabs.map(([to, icon, text]) => <Link key={to} to={to} aria-current={path === to ? 'page' : undefined}><Icon name={icon} /><span>{text}</span></Link>)}</nav>

@@ -6,7 +6,7 @@ import { createStorage } from './storage.js';
 import { addDays, at, dateOf, local } from './time.js';
 
 // Фото кешируются навсегда, поэтому у новых рисунков новый ключ.
-const KEY = 'demo2';
+const KEY = 'demo3';
 async function putPhotos({ pool, storage, id, i }) {
   for (const [j, art] of ART[i].entries()) {
     const key = `${KEY}-${i}-${j}`;
@@ -15,12 +15,12 @@ async function putPhotos({ pool, storage, id, i }) {
   }
 }
 
-/** Меняет рисунки первых версий на новые. Фото, загруженные людьми, не трогает. */
+/** Меняет рисунки прежних версий на новые. Фото, загруженные людьми, не трогает. */
 export async function refreshDemoArt({ pool, config }) {
-  const { rows } = await pool.query("SELECT id, master_id, key FROM photos WHERE key ~ '^seed-[0-9]-[0-9]$' ORDER BY key");
+  const { rows } = await pool.query("SELECT id, master_id, key FROM photos WHERE key ~ '^(seed|demo[0-9]+)-[0-9]-[0-9]$' AND NOT starts_with(key, $1) ORDER BY key", [`${KEY}-`]);
   const storage = createStorage(config, pool);
   for (const [i] of ART.entries()) {
-    const old = rows.filter((r) => r.key.startsWith(`seed-${i}-`));
+    const old = rows.filter((r) => r.key.split('-')[1] === String(i));
     if (!old.length) continue;
     await putPhotos({ pool, storage, id: old[0].master_id, i });
     await pool.query('DELETE FROM photos WHERE id = ANY($1)', [old.map((r) => r.id)]);

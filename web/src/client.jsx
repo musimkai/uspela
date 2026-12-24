@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  PLACE, WAIT_DAYS, addDays, api, clockText, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, useLocation, waitText,
+  PLACE, WAIT_DAYS, addDays, api, clockText, dayOf, dayParts, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, useLocation, waitText,
 } from './lib.js';
-import { CategoryArt, Cover, Seal, Sticker } from './art.jsx';
+import { CategoryArt, Works } from './art.jsx';
 import { Button, Calendar, Choice, Empty, Field, Fold, Hero, Icon, Link, Rating, Sheet, State, Title, useApp } from './ui.jsx';
 
 export const placeText = (m) => [PLACE[m.placeType], m.salon && `«${m.salon}»`, m.address || m.city].filter(Boolean).join(', ');
 
-/** Вид услуги выбирают наклейкой; повторное нажатие снимает выбор. */
+/** Вид услуги выбирают рисунком; повторное нажатие снимает выбор. */
 function Kinds({ value, onChange }) {
   const { config } = useApp();
   return (
@@ -18,8 +18,24 @@ function Kinds({ value, onChange }) {
 }
 
 // ---------- Записаться ----------
+/** Ближайшая запись и мастера, у которых уже была: чтобы не искать их заново. */
+function Yours() {
+  const { data } = useLoad('/bookings');
+  if (!data) return null;
+  const next = data.filter((b) => ['booked', 'pending'].includes(b.status)).sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))[0];
+  // Записи идут от новых к старым, поэтому первая прошедшая и есть последний визит.
+  const again = data.find((b) => b.status === 'done' && b.can_repeat && b.master_id !== next?.master_id);
+  if (!next && !again) return null;
+  return (
+    <section className="yours" aria-label="Ваши мастера">
+      {next && <Link to="/bookings" className="next"><small>{next.status === 'pending' ? 'Ждёт ответа мастера' : 'Вы записаны'}</small><b>{moment(next.starts_at, next.timezone)}</b><span>{next.master}, {next.services}</span></Link>}
+      {again && <Link to={`/m/${again.master_id}?services=${again.service_ids.join('-')}`} className="again"><span><b>{again.master}</b><small>{again.services}</small></span><span>Записаться снова</span></Link>}
+    </section>
+  );
+}
+
 export function Search() {
-  const { config } = useApp();
+  const { config, me } = useApp();
   const { query } = useLocation();
   const [q, setQ] = useState(query.get('q') || '');
   const category = query.get('category') || '';
@@ -33,7 +49,8 @@ export function Search() {
   const load = useLoad(`/masters?${new URLSearchParams({ q: query.get('q') || '', category, place })}`);
   return (
     <>
-      <Hero script="записать?" art="polish" after={<label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Имя, фамилия или услуга" aria-label="Поиск мастера или услуги" /></label>}>К кому вас</Hero>
+      <Hero tone="pink" after={<label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Имя, фамилия или услуга" aria-label="Поиск мастера или услуги" /></label>}>К кому записаться?</Hero>
+      {me && !category && !place && !query.get('q') && <Yours />}
       <Kinds value={category} onChange={(v) => update({ category: v })} />
       <Choice label="Где" value={place} onChange={(v) => update({ place: v })} options={[['', 'Где угодно'], ['salon', 'В салоне'], ['home', 'Дома'], ['visit', 'С выездом']]} />
       <State load={load} empty={<><p>Никого не нашли. Попробуйте другое слово или уберите фильтры.</p>{(q || category || place) && <Button kind="quiet" onClick={() => { setQ(''); go('/'); }}>Сбросить фильтры</Button>}</>}>
@@ -42,12 +59,12 @@ export function Search() {
             {list.map((m) => (
               <li key={m.id}>
                 <Link to={`/m/${m.id}`}>
-                  <Cover src={m.photos[0]?.small} name={m.firstName} />
-                  <div>
+                  <Works photos={m.photos} name={m.firstName} />
+                  <div className="who">
                     <h2>{m.firstName} {m.lastName}</h2>
-                    <p>{[...new Set(m.services.map((s) => config.categories.find((c) => c.id === s.categoryId)?.name))].join(', ')}</p>
-                    <p className="muted">{placeText(m)}</p>
-                    <p className="row"><b>от {rub(Math.min(...m.services.map((s) => s.price)))}</b>{m.rating && <span>★ {m.rating.toLocaleString('ru')} <span className="muted">({m.reviewsCount})</span></span>}</p>
+                    <b className="cost">от {rub(Math.min(...m.services.map((s) => s.price)))}</b>
+                    <p>{craftText([...new Set(m.services.map((s) => config.categories.find((c) => c.id === s.categoryId)?.name))])}<small>{placeText(m)}</small></p>
+                    {m.rating && <span className="rating">★ {m.rating.toLocaleString('ru')} <small>{m.reviewsCount} {plural(m.reviewsCount, 'отзыв', 'отзыва', 'отзывов')}</small></span>}
                   </div>
                 </Link>
               </li>
@@ -67,7 +84,7 @@ export function OpenWindows() {
   const load = useLoad(`/open-windows?category=${category}`);
   return (
     <>
-      <Hero dark script="окошки" sub="На две недели вперёд. Нажмите на мастера, чтобы увидеть время" art="mirror">Свободные</Hero>
+      <Hero tone="mint" sub="На две недели вперёд. Нажмите на мастера, чтобы увидеть время">Свободные окошки</Hero>
       <Kinds value={category} onChange={setCategory} />
       <State load={load} empty={<p>Свободных окошек пока нет. Откройте страницу мастера и встаньте в лист ожидания: напишем, когда время освободится.</p>}>
         {(list) => (
@@ -99,9 +116,9 @@ function MasterWindows({ m }) {
             {!days.length && <p className="muted">Это время только что заняли. Выберите другую услугу.</p>}
             {(all ? days : days.slice(0, DAYS_FIRST)).map((d) => (
               <section key={d.date} className="fold-day">
-                <h3>{relativeDay(d.date, today) ? `${relativeDay(d.date, today)}, ${dayText(d.date, { day: 'numeric', month: 'long' })}` : dayText(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
+                <h3>{fullDay(d.date, today)}</h3>
                 <div className="panes">
-                  {d.starts.slice(0, 7).map((t) => <Link key={t} className="pane lit" to={`${page}&date=${d.date}&at=${encodeURIComponent(t)}`}>{time(t, timezone)}</Link>)}
+                  {d.starts.slice(0, 7).map((t) => <Link key={t} className="pane" to={`${page}&date=${d.date}&at=${encodeURIComponent(t)}`}>{time(t, timezone)}</Link>)}
                   {d.starts.length > 7 && <Link className="pane more" to={`${page}&date=${d.date}`} aria-label={`Ещё ${d.starts.length - 7}`}>+{d.starts.length - 7}</Link>}
                 </div>
               </section>
@@ -116,12 +133,46 @@ function MasterWindows({ m }) {
 }
 
 // ---------- Выбор дня и времени: общий для записи и переноса ----------
+const fullDay = (d, today) => (relativeDay(d, today) ? `${relativeDay(d, today)}, ${dayText(d, { day: 'numeric', month: 'long' })}` : dayText(d, { weekday: 'long', day: 'numeric', month: 'long' }));
+
+/** Две недели в одну строку: на каждом дне написано, есть ли время. */
+function DayStrip({ today, date, days, mark, onPick }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const on = ref.current?.querySelector('[aria-pressed=true]');
+    if (on) ref.current.scrollLeft = on.offsetLeft - ref.current.offsetLeft - 60;
+  }, [Boolean(days), date]);
+  return (
+    <div className="strip" ref={ref} role="group" aria-label="День">
+      {Array.from({ length: 14 }, (_, i) => addDays(today, i)).map((d) => {
+        const m = days ? mark(d) : { className: '', note: '' };
+        return (
+          <button key={d} type="button" className={m.className} aria-pressed={d === date} aria-label={`${dayText(d)}${m.note ? `, ${m.note}` : ''}`} onClick={() => onPick(d)}>
+            <span>{dayText(d, { weekday: 'short' })}</span><b>{Number(d.slice(8))}</b><small>{{ free: 'есть', full: 'занято' }[m.className] || '–'}</small>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function TimePicker({ masterId, tz, today, services, booking, date, setDate, start, setStart }) {
   const key = services.join('-');
   const extra = booking ? `&booking=${booking}` : '';
   const max = addDays(today, 61);
   const days = useLoad(key && `/masters/${masterId}/days?services=${key}&to=${max}${extra}`);
   const slots = useLoad(key && date && `/masters/${masterId}/slots?services=${key}&date=${date}${extra}`);
+  const [month, setMonth] = useState(Boolean(date && date > addDays(today, 13)));
+  const pick = (d) => { setDate(d); setStart(null); };
+  // Сразу открываем ближайший день со свободным временем: чаще всего нужен именно он.
+  useEffect(() => {
+    if (date || !days.data) return;
+    const list = Object.keys(days.data).sort();
+    const first = list.find((d) => days.data[d].state === 'free') || list[0];
+    if (!first) return;
+    setDate(first);
+    if (first > addDays(today, 13)) setMonth(true);
+  }, [days.data, date]);
   const mark = (d) => {
     const s = days.data?.[d];
     if (!s) return { className: 'off', note: 'выходной' };
@@ -129,14 +180,26 @@ function TimePicker({ masterId, tz, today, services, booking, date, setDate, sta
   };
   return (
     <>
-      <Calendar today={today} max={max} value={date} mark={mark} onPick={(d) => { setDate(d); setStart(null); }} />
-      <p className="legend"><i className="free" />есть окошки<i className="full" />всё занято<i className="off" />выходной</p>
+      {month ? (
+        <>
+          <Calendar today={today} max={max} value={date} mark={mark} onPick={pick} />
+          <p className="legend"><i className="free" />есть окошки<i className="full" />всё занято<i className="off" />выходной</p>
+        </>
+      ) : <DayStrip today={today} date={date} days={days.data} mark={mark} onPick={pick} />}
+      <button type="button" className="link" onClick={() => setMonth(!month)}>{month ? 'Ближайшие две недели' : 'Весь календарь'}</button>
+      {days.data && !Object.values(days.data).some((s) => s.state === 'free') && <p className="note">{Object.keys(days.data).length ? 'Свободного времени пока нет. Выберите день и встаньте в лист ожидания.' : 'Мастер пока не выложил рабочие дни.'}</p>}
       {days.error && <p className="error">{days.error.message}</p>}
       {date && (
         <State load={slots}>
           {({ starts }) => (starts.length ? (
-            <div className="panes" role="group" aria-label={`Время, ${dayText(date)}`}>
-              {starts.map((s) => <button type="button" key={s} className="pane lit" aria-pressed={s === start} onClick={() => setStart(s)}>{time(s, tz)}</button>)}
+            <div className="parts">
+              <h3>{fullDay(date, today)}</h3>
+              {dayParts(starts, tz).map(([name, list]) => (
+                <div key={name} className="part" role="group" aria-label={`${name}, ${dayText(date)}`}>
+                  <span>{name}</span>
+                  <div className="panes">{list.map((s) => <button type="button" key={s} className="pane" aria-pressed={s === start} onClick={() => setStart(s)}>{time(s, tz)}</button>)}</div>
+                </div>
+              ))}
             </div>
           ) : <p className="muted">{days.data?.[date] ? 'На этот день подходящего времени не осталось.' : 'В этот день мастер не работает.'}</p>)}
         </State>
@@ -183,7 +246,7 @@ export function MasterPage({ id }) {
             ))}
           </ul>
 
-          <h2>День и время</h2>
+          <h2 id="when">День и время</h2>
           {m.blocked ? <p className="note">Этот мастер не принимает от вас записи. <Link to="/">Выбрать другого</Link></p> : ids.length ? (
             <>
               <TimePicker masterId={m.id} tz={m.timezone} today={m.today} services={ids} date={date} setDate={setDate} start={start} setStart={setStart} />
@@ -197,7 +260,8 @@ export function MasterPage({ id }) {
           {chosen.length > 0 && !m.blocked && (
             <div className="bar">
               <span><b>{rub(total)}</b><small>{duration(minutes)}{start && date ? `, ${dayText(date, { day: 'numeric', month: 'short' })} в ${time(start, m.timezone)}` : ''}</small></span>
-              <Button disabled={!start} onClick={async () => { if (await ensure('client')) setSheet('book'); }}>{start ? 'Записаться' : 'Выберите время'}</Button>
+              {start ? <Button onClick={async () => { if (await ensure('client')) setSheet('book'); }}>Записаться</Button>
+                : <Button onClick={() => document.getElementById('when').scrollIntoView({ block: 'start' })}>Выбрать время</Button>}
             </div>
           )}
           {sheet === 'book' && (
@@ -286,7 +350,7 @@ export function AllReviews() {
   const load = useLoad('/reviews');
   return (
     <>
-      <Hero script="после визита" sub="Нажмите на мастера, чтобы прочитать отзывы" art="heart">Отзывы</Hero>
+      <Hero sub="Нажмите на мастера, чтобы прочитать">Отзывы</Hero>
       <State load={load} empty={<p>Отзывов пока нет. Первый можно оставить после визита, в «Моих записях».</p>}>
         {(list) => (
           <ul className="folds">{list.map((m) => (
@@ -306,9 +370,7 @@ export function Offer({ offer, onDone }) {
   const s = Math.max(0, Math.round(left / 1000));
   return (
     <section className="offer">
-      <div className="letter">
-      <img src="/art/seal.webp" alt="" />
-      <p className="script">Освободилось окошко</p>
+      <h2>Освободилось окошко</h2>
       <p className="offer-time">{moment(offer.starts_at, offer.timezone)}</p>
       <p>{offer.master}, {offer.services}, {rub(offer.total)}</p>
       <p role="timer" className="timer"><b>{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</b> держим для вас</p>
@@ -319,7 +381,6 @@ export function Offer({ offer, onDone }) {
           onDone();
         }}>Беру</Button>
         <Button kind="quiet" onClick={async () => { toast((await api(`/offers/${offer.id}/decline`, { method: 'POST' })).text); onDone(); }}>Не подходит</Button>
-      </div>
       </div>
     </section>
   );
@@ -342,14 +403,15 @@ export function MyBookings() {
           const past = all.filter((b) => !['booked', 'pending'].includes(b.status));
           return (
             <>
-              {!next.length && <Empty art="bow"><p>Предстоящих записей нет.</p><Button onClick={() => go('/')}>Выбрать мастера</Button></Empty>}
+              {!next.length && <Empty><p>Предстоящих записей нет.</p><Button onClick={() => go('/')}>Выбрать мастера</Button></Empty>}
               {next.map((b) => (
-                <article key={b.id} className={`ticket ${b.client_confirmed_at ? 'sealed' : ''}`}>
-                  {b.client_confirmed_at && <Seal>Вы придёте</Seal>}
+                <article key={b.id} className="ticket">
                   <p className="big">{moment(b.starts_at, b.timezone)}</p>
                   {b.status === 'pending' && <p className="badge">{STATUS.pending}</p>}
                   <p><Link to={`/m/${b.master_id}`}>{b.master}</Link><br />{b.services}, {rub(b.total)}</p>
                   <p className="muted">{b.place_type === 'visit' ? `Мастер приедет: ${b.client_address}` : [b.salon && `«${b.salon}»`, b.city, b.address, b.address_private].filter(Boolean).join(', ')}{b.directions && <><br />Как найти: {b.directions}</>}</p>
+                  {b.place_type !== 'visit' && b.address && <a className="link map" href={`https://yandex.ru/maps/?text=${encodeURIComponent([b.city, b.address].filter(Boolean).join(', '))}`} target="_blank" rel="noreferrer">Показать на карте</a>}
+                  {b.client_confirmed_at && <p className="sure"><Icon name="check" />Вы подтвердили, что придёте</p>}
                   <div className="row">
                     {b.status === 'booked' && !b.client_confirmed_at && <Button onClick={async () => { await api(`/bookings/${b.id}/confirm`, { method: 'POST' }); toast('Отлично, ждём вас'); again(); }}>Приду</Button>}
                     {b.status === 'booked' && <Button kind="text" onClick={() => go(`/bookings/${b.id}/move`)}>Перенести</Button>}
@@ -439,7 +501,7 @@ export function Review({ id }) {
       {(b) => (b.missing || b.status !== 'done' || b.rating ? <Missing /> : (
         <>
           <Title to="/bookings" sub={`${b.master}, ${b.services}`}>Как прошёл визит?</Title>
-          <div className="rate" role="radiogroup" aria-label="Оценка">{[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" role="radio" aria-checked={n === rating} aria-label={`${n} из 5`} className={n <= rating ? 'on' : ''} onClick={() => setRating(n)}><Sticker name="heart" halo={false} /></button>)}</div>
+          <div className="rate" role="radiogroup" aria-label="Оценка">{[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" role="radio" aria-checked={n === rating} aria-label={`${n} из 5`} className={n <= rating ? 'on' : ''} onClick={() => setRating(n)}><Icon name="star" /></button>)}</div>
           <Field label="Что понравилось или нет"><textarea rows="5" maxLength="1500" value={text} onChange={(e) => setText(e.target.value)} /></Field>
           <Button disabled={!rating} onClick={async () => { await api('/reviews', { method: 'POST', body: { bookingId: b.id, rating, text } }); toast('Спасибо за отзыв'); go('/bookings'); }}>Отправить отзыв</Button>
         </>
