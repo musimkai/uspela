@@ -372,7 +372,7 @@ function ManualSheet({ m, onClose, onDone }) {
       <Field label="Имя клиентки"><input value={f.name} onChange={on('name')} maxLength="80" /></Field>
       <Field label="Телефон, если нужен"><input type="tel" value={f.phone} onChange={on('phone')} maxLength="30" /></Field>
       <ul className="price">{m.services.map((s) => <li key={s.id}><label><input type="checkbox" checked={ids.includes(s.id)} onChange={() => setIds(ids.includes(s.id) ? ids.filter((x) => x !== s.id) : [...ids, s.id])} /><span><b>{s.name}</b><small>{duration(s.minutes)}</small></span><span>{rub(s.price)}</span></label></li>)}</ul>
-      <div className="row"><Field label="День"><input type="date" min={m.today} value={date} onChange={(e) => setDate(e.target.value)} /></Field><Field label="Время"><TimeField label="Время" step={5} value={hhmm} onChange={setTime} /></Field></div>
+      <div className="row"><Field label="День"><input type="date" min={m.today} value={date} onChange={(e) => setDate(e.target.value)} /></Field><Field label="Время"><TimeField label="Время" value={hhmm} onChange={setTime} /></Field></div>
       <Field label="Комментарий"><input value={f.comment} onChange={on('comment')} maxLength="500" /></Field>
       <Button disabled={!f.name.trim() || !ids.length || !date || !hhmm} onClick={save}>Внести запись</Button>
     </Sheet>

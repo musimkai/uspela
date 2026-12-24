@@ -105,12 +105,12 @@ function Wheel({ label, list, start, onChange }) {
 }
 
 /** Время «ЧЧ:ММ»: на экране кнопка, по нажатию открываются колёса часов и минут. */
-export function TimeField({ label, value, onChange, step = 15, from = 0 }) {
+export function TimeField({ label, value, onChange, from = 0 }) {
   const [open, setOpen] = useState(false);
   const [h, m] = value.split(':').map(Number);
   const draft = useRef([h, m]);
   const hours = Array.from({ length: 24 - from }, (_, i) => i + from);
-  const minutes = [...new Set([...Array.from({ length: 60 / step }, (_, i) => i * step), m])].sort((a, b) => a - b);
+  const minutes = Array.from({ length: 60 }, (_, i) => i);
   return (
     <>
       <button type="button" className="time" aria-label={`${label}: ${value}`} aria-haspopup="dialog" onClick={() => { draft.current = [h, m]; setOpen(true); }}>{value}</button>

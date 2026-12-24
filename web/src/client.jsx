@@ -309,7 +309,7 @@ function WaitSheet({ m, ids, date, onClose }) {
     else toast(`Можно выбрать до ${WAIT_DAYS} дней. Чтобы добавить этот, уберите другой`, 'bad');
   };
   const pick = (i, label) => (
-    <Field label={label}><TimeField label={label} step={30} from={6} value={clockText(own[i])} onChange={(t) => setOwn(own.map((v, k) => (k === i ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) : v)))} /></Field>
+    <Field label={label}><TimeField label={label} from={6} value={clockText(own[i])} onChange={(t) => setOwn(own.map((v, k) => (k === i ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) : v)))} /></Field>
   );
   return (
     <Sheet title="Лист ожидания" onClose={onClose}>
