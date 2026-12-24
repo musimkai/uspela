@@ -5,7 +5,8 @@ import { fullName, when } from './common.js';
 /** Раз в минуту: напоминания, завершённые визиты и страховка для таймеров. */
 export function createSweep({ pool, clock, notify, waitlist, bookings, notifier, log = console }) {
   const each = async (sql, params, fn) => {
-    const { rows } = await pool.query(sql, params);
+    // Ошибка в одной проверке не должна останавливать остальные: за ними напоминания всем людям.
+    const { rows } = await pool.query(sql, params).catch((e) => { log.error(e); return { rows: [] }; });
     for (const r of rows) {
       try { await fn(r); } catch (e) { log.error(e); }
     }

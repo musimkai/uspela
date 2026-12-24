@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  PLACE, WAIT_DAYS, addDays, api, clockText, dayOf, dayParts, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, useLocation, waitText,
+  PLACE, WAIT_DAYS, addDays, api, clockText, dayOf, dayParts, dayText, duration, go, isDay, localDay, moment, plural, relativeDay, rub, time, useLoad, useLocation, waitText,
 } from './lib.js';
 import { CategoryArt, Works } from './art.jsx';
 import { Button, Calendar, Choice, Empty, Field, Fold, Hero, Icon, Link, Rating, Sheet, State, TimeField, Title, useApp } from './ui.jsx';
@@ -53,7 +53,7 @@ export function Search() {
       {me && !category && !place && !query.get('q') && <Yours />}
       <Kinds value={category} onChange={(v) => update({ category: v })} />
       <Choice label="Где" value={place} onChange={(v) => update({ place: v })} options={[['', 'Где угодно'], ['salon', 'В салоне'], ['home', 'Дома'], ['visit', 'С выездом']]} />
-      <State load={load} empty={<><p>Никого не нашли. Попробуйте другое слово или уберите фильтры.</p>{(q || category || place) && <Button kind="quiet" onClick={() => { setQ(''); go('/'); }}>Сбросить фильтры</Button>}</>}>
+      <State load={load} empty={<><p>Никого не нашли. Попробуйте другое слово или уберите фильтры.</p>{(q || category || place) && <Button kind="quiet" onClick={() => { setQ(''); go('/?all=1'); }}>Сбросить фильтры</Button>}</>}>
         {(list) => (
           <ul className="masters">
             {list.map((m) => (
@@ -214,8 +214,9 @@ export function MasterPage({ id }) {
   const { query } = useLocation();
   const load = useLoad(`/masters/${id}`);
   const [picked, setPicked] = useState(() => (query.get('services') || '').split('-').filter(Boolean).map(Number));
-  const [date, setDate] = useState(query.get('date'));
-  const [start, setStart] = useState(query.get('at'));
+  const [date, setDate] = useState(isDay(query.get('date')) ? query.get('date') : null);
+  const [start, setStart] = useState(Number.isNaN(Date.parse(query.get('at'))) ? null : query.get('at'));
+  const [taken, setTaken] = useState(0); // растёт, когда время заняли: список времени загружается заново
   const [sheet, setSheet] = useState(null);
   const [zoom, setZoom] = useState(null);
   const m = load.data;
@@ -249,7 +250,7 @@ export function MasterPage({ id }) {
           <h2 id="when">День и время</h2>
           {m.blocked ? <p className="note">Этот мастер не принимает от вас записи. <Link to="/">Выбрать другого</Link></p> : ids.length ? (
             <>
-              <TimePicker masterId={m.id} tz={m.timezone} today={m.today} services={ids} date={date} setDate={setDate} start={start} setStart={setStart} />
+              <TimePicker key={taken} masterId={m.id} tz={m.timezone} today={m.today} services={ids} date={date} setDate={setDate} start={start} setStart={setStart} />
               {date && <p className="wait-offer">Нет удобного времени? <button type="button" className="link" onClick={() => setSheet('wait')}>Встать в лист ожидания</button></p>}
             </>
           ) : <p className="muted">Отметьте одну или несколько услуг в прайсе, и покажем время, в которое они поместятся.</p>}
@@ -265,7 +266,7 @@ export function MasterPage({ id }) {
             </div>
           )}
           {sheet === 'book' && (
-            <BookSheet m={m} chosen={chosen} total={total} start={start} onClose={() => setSheet(null)} onDone={async (r) => {
+            <BookSheet m={m} chosen={chosen} total={total} start={start} onClose={() => setSheet(null)} onTaken={() => { setSheet(null); setStart(null); setTaken(taken + 1); load.reload(); }} onDone={async (r) => {
               setSheet(null);
               toast(r.status === 'pending' ? 'Заявка отправлена мастеру' : 'Вы записаны');
               await refresh();
@@ -281,7 +282,8 @@ export function MasterPage({ id }) {
   );
 }
 
-function BookSheet({ m, chosen, total, start, onClose, onDone }) {
+function BookSheet({ m, chosen, total, start, onClose, onTaken, onDone }) {
+  const { toast } = useApp();
   const [clientAddress, setAddress] = useState(m.lastAddress);
   const [comment, setComment] = useState('');
   return (
@@ -290,7 +292,15 @@ function BookSheet({ m, chosen, total, start, onClose, onDone }) {
       <p>{m.firstName} {m.lastName}<br />{chosen.map((s) => s.name).join(', ')}<br /><b>{rub(total)}</b>, оплата мастеру</p>
       {m.placeType === 'visit' ? <Field label="Куда приехать мастеру"><input value={clientAddress} onChange={(e) => setAddress(e.target.value)} placeholder="Улица, дом, квартира" autoComplete="street-address" /></Field> : <p className="muted">{placeText(m)}</p>}
       <Field label="Комментарий, если нужен"><textarea rows="2" maxLength="500" value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
-      <Button onClick={async () => onDone(await api('/bookings', { method: 'POST', body: { masterId: m.id, serviceIds: chosen.map((s) => s.id), startsAt: start, clientAddress, comment } }))}>Записаться</Button>
+      <Button disabled={m.placeType === 'visit' && !clientAddress.trim()} onClick={async () => {
+        let r;
+        try { r = await api('/bookings', { method: 'POST', body: { masterId: m.id, serviceIds: chosen.map((s) => s.id), startsAt: start, clientAddress, comment } }); } catch (e) {
+          if (e.status !== 409) throw e;
+          toast(e.message, 'bad');
+          return onTaken();
+        }
+        return onDone(r);
+      }}>Записаться</Button>
     </Sheet>
   );
 }
@@ -330,17 +340,25 @@ function WaitSheet({ m, ids, date, onClose }) {
 }
 
 // ---------- Отзывы ----------
-export const Reviews = ({ list }) => (
+export const Reviews = ({ list: all }) => {
+  const { me, toast } = useApp();
+  const [gone, setGone] = useState([]);
+  const [hide, setHide] = useState(null);
+  const list = all.filter((r) => !gone.includes(r.id));
+  return (
   <ul className="reviews">
+    {hide && <Sheet title="Скрыть отзыв?" onClose={() => setHide(null)}><p>Его больше никто не увидит, и оценка мастера пересчитается. Вернуть отзыв отсюда нельзя.</p><Button kind="danger" onClick={async () => { await api(`/admin/reviews/${hide.id}`, { method: 'DELETE' }); setGone([...gone, hide.id]); setHide(null); toast('Отзыв скрыт'); }}>Скрыть отзыв</Button></Sheet>}
     {list.map((r) => (
       <li key={r.id}>
-        <p className="row"><Rating value={r.rating} /><span className="muted">{r.author}, {dayText(r.created_at.slice(0, 10), { day: 'numeric', month: 'long' })}</span></p>
+        <p className="row"><Rating value={r.rating} /><span className="muted">{r.author}, {dayText(localDay(r.created_at), { day: 'numeric', month: 'long' })}</span></p>
         {r.text && <p>{r.text}</p>}
         <p className="muted">{r.services}</p>
+        {me?.isAdmin && <button type="button" className="link" onClick={() => setHide(r)}>Скрыть отзыв</button>}
       </li>
     ))}
   </ul>
-);
+  );
+};
 function MasterReviews({ id }) {
   const load = useLoad(`/masters/${id}/reviews`);
   return <State load={load}>{(list) => <><Reviews list={list} /><Link to={`/m/${id}`}>Прайс и запись к мастеру</Link></>}</State>;
@@ -410,12 +428,13 @@ export function MyBookings() {
                   <p><Link to={`/m/${b.master_id}`}>{b.master}</Link><br />{b.services}, {rub(b.total)}</p>
                   <p className="muted">{b.place_type === 'visit' ? `Мастер приедет: ${b.client_address}` : [b.salon && `«${b.salon}»`, b.city, b.address, b.address_private].filter(Boolean).join(', ')}{b.directions && <><br />Как найти: {b.directions}</>}</p>
                   {b.place_type !== 'visit' && b.address && <a className="link map" href={`https://yandex.ru/maps/?text=${encodeURIComponent([b.city, b.address].filter(Boolean).join(', '))}`} target="_blank" rel="noreferrer">Показать на карте</a>}
+                  {Date.parse(b.starts_at) <= Date.now() && <p className="badge">Визит идёт</p>}
                   {b.client_confirmed_at && <p className="sure"><Icon name="check" />Вы подтвердили, что придёте</p>}
-                  <div className="row">
+                  {Date.parse(b.starts_at) > Date.now() && <div className="row">
                     {b.status === 'booked' && !b.client_confirmed_at && <Button onClick={async () => { await api(`/bookings/${b.id}/confirm`, { method: 'POST' }); toast('Отлично, ждём вас'); again(); }}>Приду</Button>}
                     {b.status === 'booked' && <Button kind="text" onClick={() => go(`/bookings/${b.id}/move`)}>Перенести</Button>}
                     <Button kind="text" onClick={() => setCancel(b)}>Отменить</Button>
-                  </div>
+                  </div>}
                 </article>
               ))}
               {wait.data?.length > 0 && <h2>Лист ожидания</h2>}
@@ -470,17 +489,22 @@ export function Move({ id }) {
   const load = useBooking(id);
   const [date, setDate] = useState(null);
   const [start, setStart] = useState(null);
+  const [taken, setTaken] = useState(0);
   return (
     <State load={load}>
-      {(b) => (b.missing || b.status !== 'booked' ? <Missing /> : (
+      {(b) => (b.missing || b.status !== 'booked' || Date.parse(b.starts_at) <= Date.now() ? <Missing /> : (
         <>
           <Title to="/bookings" sub={`Сейчас: ${moment(b.starts_at, b.timezone)}, ${b.master}`}>Перенести запись</Title>
           <p>Прежнее время остаётся за вами, пока не подтвердите новое.</p>
           {Date.parse(b.starts_at) - Date.now() < 864e5 && <p className="note">До визита меньше суток, поэтому перенос считается поздним. После двух поздних отмен или переносов новые записи подтверждает мастер.</p>}
-          <TimePicker masterId={b.master_id} tz={b.timezone} today={dayOf(new Date(), b.timezone)} services={b.service_ids} booking={b.id} date={date} setDate={setDate} start={start} setStart={setStart} />
+          <TimePicker key={taken} masterId={b.master_id} tz={b.timezone} today={dayOf(new Date(), b.timezone)} services={b.service_ids} booking={b.id} date={date} setDate={setDate} start={start} setStart={setStart} />
           <div className="bar"><span><b>{start ? moment(start, b.timezone) : 'Выберите время'}</b></span>
             <Button disabled={!start} onClick={async () => {
-              const r = await api('/bookings', { method: 'POST', body: { replacesId: b.id, startsAt: start } });
+              let r;
+              try { r = await api('/bookings', { method: 'POST', body: { replacesId: b.id, startsAt: start } }); } catch (e) {
+                if (e.status === 409) { setStart(null); setTaken(taken + 1); }
+                throw e;
+              }
               toast(r.status === 'pending' ? 'Мастер подтвердит перенос' : 'Запись перенесена');
               go('/bookings');
             }}>Перенести</Button></div>

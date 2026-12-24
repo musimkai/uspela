@@ -3,8 +3,8 @@ import '@fontsource/tenor-sans/400.css';
 import './styles.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, dayText, go, hasToken, messengerLogin, setToken, useLoad, useLocation } from './lib.js';
-import { App, Button, Empty, Field, Icon, Link, Sheet, State, Title, useApp } from './ui.jsx';
+import { api, dayText, go, hasToken, localDay, messengerLogin, setToken, useLoad, useLocation } from './lib.js';
+import { App, Button, Empty, Field, Icon, Link, Safe, Sheet, State, Title, useApp } from './ui.jsx';
 import { AllReviews, Feedback, Inbox, MasterPage, Move, MyBookings, OpenWindows, Review, Search } from './client.jsx';
 import { MasterBookings, MasterProfile, MasterServices, MasterWaitlist, MasterWindows, Setup } from './master.jsx';
 
@@ -188,7 +188,7 @@ function Admin() {
             <ul className="past-list">{masters.map((m) => <li key={m.id}><span><Link to={`/m/${m.id}`}>{m.firstName} {m.lastName}</Link><small>{PAGE[m.status]}{m.reason && `: ${m.reason}`}</small></span><span className="row">{m.status === 'hidden' ? <Button onClick={() => send(`/admin/masters/${m.id}`, { status: 'published' })}>Вернуть</Button> : <Button kind="quiet" onClick={() => setReject(m)}>Скрыть</Button>}</span></li>)}</ul>
             {!masters.length && <p className="muted">Мастеров пока нет.</p>}
             <h2>Обращения</h2>
-            <ul className="reviews">{feedback.map((f) => <li key={f.id}><p className="muted">{{ question: 'Вопрос', complaint: 'Жалоба', bug: 'Ошибка', idea: 'Идея' }[f.topic]}, {f.name}, {dayText(f.created_at.slice(0, 10))}</p><p>{f.text}</p>{f.reply ? <p><b>Ответ:</b> {f.reply}</p> : <Button kind="quiet" onClick={() => setAnswer(f)}>Ответить</Button>}</li>)}</ul>
+            <ul className="reviews">{feedback.map((f) => <li key={f.id}><p className="muted">{{ question: 'Вопрос', complaint: 'Жалоба', bug: 'Ошибка', idea: 'Идея' }[f.topic]}, {f.name}, {dayText(localDay(f.created_at))}</p><p>{f.text}</p>{f.reply ? <p><b>Ответ:</b> {f.reply}</p> : <Button kind="quiet" onClick={() => setAnswer(f)}>Ответить</Button>}</li>)}</ul>
             {!feedback.length && <p className="muted">Обращений пока нет.</p>}
           </>
         )}
@@ -323,7 +323,7 @@ function Root() {
         </header>
         <main className="page" key={path}>
           {offers.length > 0 && path !== '/bookings' && <Link to="/bookings" className="offer-strip"><Icon name="window" /><span>Держим для вас окошко. Ответьте, пока оно ваше</span></Link>}
-          {view}
+          <Safe key={path}>{view}</Safe>
         </main>
         <nav className="tabs" aria-label="Разделы">{tabs.map(([to, icon, text]) => <Link key={to} to={to} aria-current={path === to ? 'page' : undefined}><Icon name={icon} /><span>{text}</span></Link>)}</nav>
       </>

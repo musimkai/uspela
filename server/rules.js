@@ -9,12 +9,18 @@ export const TRUST_DAYS = 90; // столько помним поздние от
 export const NO_SHOW_MARK_HOURS = 24; // столько после визита можно отметить неявку
 export const MAX_BOOKINGS_PER_MASTER = 2;
 export const MAX_BOOKINGS = 5;
+export const MAX_NEW_PER_DAY = 10; // новых записей и переносов одной клиентки за сутки
+export const MAX_SERVICES_PER_VISIT = 10;
+export const MAX_SERVICES = 60;
+export const MAX_FEEDBACK_PER_DAY = 10;
 export const NIGHT_FROM = 22;
 export const MORNING = 9;
 export const WAIT_DAYS = 5; // столько дней помещается в одну заявку в очередь
 
 export const LEADS = [0, 30, 60, 120, 180, 360, 720, 1440]; // за сколько минут закрывается запись
 export const BREAKS = [0, 10, 15, 20, 30, 45, 60, 90, 120];
+/** Те же пояса, что в анкете. Чужое значение ломало бы запросы к базе у всех мастеров сразу. */
+export const TIMEZONES = ['Europe/Kaliningrad', 'Europe/Moscow', 'Europe/Samara', 'Asia/Yekaterinburg', 'Asia/Omsk', 'Asia/Novosibirsk', 'Asia/Irkutsk', 'Asia/Yakutsk', 'Asia/Vladivostok', 'Asia/Magadan', 'Asia/Kamchatka'];
 export const breakOf = (m) => m.break_minutes ?? (m.place_type === 'visit' ? 60 : 0);
 
 export const isNight = (now, tz) => { const { hour } = local(now, tz); return hour >= NIGHT_FROM || hour < MORNING; };

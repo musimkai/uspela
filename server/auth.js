@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { tx } from './db.js';
 import { fail } from './errors.js';
+import { oneLine } from './common.js';
 import { DAY, MIN } from './time.js';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -40,7 +41,7 @@ export function createAuth({ pool, clock, config, notify = async () => {} }) {
     let { rows: [acc] } = await c.query('SELECT * FROM messenger_accounts WHERE messenger = $1 AND external_id = $2', [messenger, id]);
     if (!acc) {
       const { rows: [u] } = await c.query(
-        'INSERT INTO users (name, timezone) VALUES ($1, $2) RETURNING id', [(name || 'Без имени').slice(0, 80), config.timezone]);
+        'INSERT INTO users (name, timezone) VALUES ($1, $2) RETURNING id', [oneLine(name, 80) || 'Без имени', config.timezone]);
       ({ rows: [acc] } = await c.query(
         'INSERT INTO messenger_accounts (user_id, messenger, external_id) VALUES ($1, $2, $3) RETURNING *', [u.id, messenger, id]));
     }
@@ -77,7 +78,7 @@ export function createAuth({ pool, clock, config, notify = async () => {} }) {
 
   const loginDev = (name) => tx(pool, async (c) => {
     if (!config.devLogin) fail('Не найдено', 404);
-    const n = String(name || '').trim().slice(0, 80) || fail('Напишите имя');
+    const n = oneLine(name, 80) || fail('Напишите имя');
     return openSession(c, await userByAccount(c, 'dev', n.toLowerCase(), n));
   });
 
@@ -116,11 +117,11 @@ export function createAuth({ pool, clock, config, notify = async () => {} }) {
     if (r.link_user_id) {
       await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${messenger}:${externalId}`]);
       const { rows: [acc] } = await c.query(
-        `SELECT a.*, u.role, (SELECT count(*) FROM bookings b WHERE b.client_id = u.id OR b.master_id = u.id)
+        `SELECT a.*, u.role, u.is_admin, (SELECT count(*) FROM bookings b WHERE b.client_id = u.id OR b.master_id = u.id)
            + (SELECT count(*) FROM masters m WHERE m.user_id = u.id) AS used
          FROM messenger_accounts a JOIN users u ON u.id = a.user_id WHERE messenger = $1 AND external_id = $2`, [messenger, String(externalId)]);
       if (acc && acc.user_id !== r.link_user_id) {
-        if (acc.role || acc.used) {
+        if (acc.role || acc.used || acc.is_admin) {
           await set('rejected');
           return 'Этот мессенджер уже привязан к другому профилю «Успела».';
         }

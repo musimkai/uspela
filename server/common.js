@@ -1,8 +1,10 @@
 import { fail } from './errors.js';
 import { DAY, local, human } from './time.js';
-import { LATE_CANCEL_LIMIT, MAX_BOOKINGS, MAX_BOOKINGS_PER_MASTER, TRUST_DAYS } from './rules.js';
+import { LATE_CANCEL_LIMIT, MAX_BOOKINGS, MAX_BOOKINGS_PER_MASTER, MAX_SERVICES_PER_VISIT, TRUST_DAYS } from './rules.js';
 import { merge, subtract } from './slots.js';
 
+/** Имя, адрес и прочее в одну строку: переносы и невидимые знаки позволяли бы подделать вид сообщения бота. */
+export const oneLine = (s, max) => String(s ?? '').replace(/[\p{Cc}\s]+/gu, ' ').replace(/\p{Cf}/gu, '').trim().slice(0, max).trim();
 export const fullName = (m) => `${m.first_name} ${m.last_name}`.trim();
 export const rub = (n) => `${n.toLocaleString('ru-RU').replace(/\s/g, ' ')} ₽`;
 export const when = (date, master) => human(date, master.timezone);
@@ -55,8 +57,9 @@ export const askMaster = (notify, c, master, booking, clientName, services) => n
   { urgent: true, aboutId: booking.client_id, buttons: [{ text: 'Подтвердить', action: `booking.approve:${booking.id}` }, { text: 'Отказать', action: `booking.reject:${booking.id}` }] });
 
 export async function pickServices(db, masterId, ids, { strict = true } = {}) {
-  const unique = [...new Set((ids || []).map(Number))];
+  const unique = [...new Set((Array.isArray(ids) ? ids : []).map(Number))];
   if (!unique.length || unique.some((n) => !Number.isSafeInteger(n))) fail('Выберите хотя бы одну услугу');
+  if (unique.length > MAX_SERVICES_PER_VISIT) fail(`За один визит можно выбрать до ${MAX_SERVICES_PER_VISIT} услуг`);
   const { rows } = await db.query(
     'SELECT * FROM services WHERE master_id = $1 AND id = ANY($2) AND active ORDER BY id',
     [masterId, unique],

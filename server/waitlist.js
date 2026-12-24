@@ -4,7 +4,7 @@ import { MIN, HOUR, SLOT_STEP, addDays, dateOf, dayBounds, humanTime, isDate, pl
 import { SILENCE_LIMIT, WAIT_DAYS, decide, holdUntil, isNight, minutesLeft, pendingUntil, timeFits } from './rules.js';
 import { freeRanges, isFreed, openStarts, startsFor } from './slots.js';
 import {
-  BLOCKED_TEXT, askMaster, clientIsBusy, dayLabel, fullAddress, fullName, isBlocked, lockClient, lockMaster, needsApproval, overLimit, pickServices, rub, saveBookingServices, when,
+  BLOCKED_TEXT, askMaster, clientIsBusy, dayLabel, fullAddress, fullName, isBlocked, lockClient, lockMaster, needsApproval, oneLine, overLimit, pickServices, rub, saveBookingServices, when,
 } from './common.js';
 
 const WAIT_AHEAD = 61; // как в календаре записи
@@ -272,6 +272,9 @@ export function createWaitlist({ pool, clock, jobs, notifier, holdUntil: until =
       if (!pending) {
         await c.query(`UPDATE waitlist SET status = 'closed' WHERE id = $1`, [offer.waitlist_id]);
         await settle(c, userId, master, offer.starts_at);
+        // По этой же заявке могло быть предложено и другое окошко: отдаём его следующей сразу, а не через 15 минут.
+        const { rows: extra } = await c.query(`SELECT id FROM offers WHERE waitlist_id = $1 AND status = 'pending' ORDER BY id`, [offer.waitlist_id]);
+        for (const o of extra) await closeOffer(c, await loadOffer(c, o.id), 'declined');
       }
 
       const text = pending
@@ -329,7 +332,7 @@ export function createWaitlist({ pool, clock, jobs, notifier, holdUntil: until =
     if (![from, to].every((n) => Number.isInteger(n) && n >= 0 && n <= 1440)) fail('Выберите время');
     if (from > to) fail('Время «не раньше» должно быть меньше, чем «не позже»');
     if (dates.at(-1) === today && plusMin(dayBounds(today, master.timezone)[0], to) <= now) fail('Это время сегодня уже прошло. Выберите другое');
-    const clientAddress = String(body.clientAddress || '').trim().slice(0, 300);
+    const clientAddress = oneLine(body.clientAddress, 300);
     if (master.place_type === 'visit' && !clientAddress) fail('Укажите адрес, куда приехать мастеру');
     const services = await pickServices(c, master.user_id, body.serviceIds);
     // День может стоять только в одной заявке к мастеру. Новая забирает его вместе с прежним местом в очереди.
@@ -371,8 +374,9 @@ export function createWaitlist({ pool, clock, jobs, notifier, holdUntil: until =
     const master = await lockMaster(c, e.master_id);
     if (date) await dropDay(c, entryId, date);
     else await c.query(`UPDATE waitlist SET status = 'closed' WHERE id = $1`, [entryId]);
-    const { rows: [o] } = await c.query(`SELECT id, starts_at FROM offers WHERE waitlist_id = $1 AND status = 'pending'`, [entryId]);
-    if (o && (!date || dateOf(o.starts_at, master.timezone) === date)) await closeOffer(c, await loadOffer(c, o.id), 'declined');
+    // Предложений может быть два, если почти одновременно освободились два окошка.
+    const { rows } = await c.query(`SELECT id, starts_at FROM offers WHERE waitlist_id = $1 AND status = 'pending' ORDER BY id`, [entryId]);
+    for (const o of rows) if (!date || dateOf(o.starts_at, master.timezone) === date) await closeOffer(c, await loadOffer(c, o.id), 'declined');
   });
 
   async function leaveAll(userId) {
@@ -433,17 +437,15 @@ export function createWaitlist({ pool, clock, jobs, notifier, holdUntil: until =
     }
   }
 
-  /** Мастер больше не ждёт: одну клиентку (clientId) или всех, если удаляет страницу. */
-  async function closeFor(c, master, clientId = null) {
-    const { rows: open } = await c.query(
-      `UPDATE waitlist SET status = 'closed' WHERE master_id = $1 AND status <> 'closed' AND ($2::bigint IS NULL OR client_id = $2) RETURNING id, client_id`,
-      [master.user_id, clientId]);
-    const { rows: pending } = await c.query(
-      `SELECT o.id FROM offers o JOIN waitlist w ON w.id = o.waitlist_id
-       WHERE w.master_id = $1 AND o.status = 'pending' AND ($2::bigint IS NULL OR w.client_id = $2)`, [master.user_id, clientId]);
+  /** Мастер больше не ждёт: одну клиентку, тех, кому нужна убранная услуга, тех, кто не оставил адрес для выезда, или всех. */
+  async function closeFor(c, master, { clientId = null, serviceId = null, noAddress = false, why = 'больше не принимает по ней записи' } = {}) {
+    const same = `w.master_id = $1 AND ($2::bigint IS NULL OR w.client_id = $2) AND ($3::bigint IS NULL OR $3 = ANY(w.service_ids)) AND (NOT $4 OR w.client_address = '')`;
+    const args = [master.user_id, clientId, serviceId, noAddress];
+    const { rows: open } = await c.query(`UPDATE waitlist w SET status = 'closed' WHERE ${same} AND w.status <> 'closed' RETURNING w.id, w.client_id`, args);
+    const { rows: pending } = await c.query(`SELECT o.id FROM offers o JOIN waitlist w ON w.id = o.waitlist_id WHERE ${same} AND o.status = 'pending'`, args);
     for (const o of pending) await closeOffer(c, { ...(await loadOffer(c, o.id)), master }, 'withdrawn');
     for (const id of new Set(open.map((w) => w.client_id))) {
-      await notify(c, id, 'wait_closed', `Заявку в лист ожидания закрыли: ${fullName(master)} больше не принимает по ней записи. Можно выбрать другого мастера.`,
+      await notify(c, id, 'wait_closed', `Заявку в лист ожидания закрыли: ${fullName(master)} ${why}. Можно выбрать другого мастера.`,
         { buttons: [{ text: 'Выбрать мастера', path: '/?all=1' }] });
     }
   }

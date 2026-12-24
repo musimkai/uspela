@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { Component, createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { addDays, dayText, go, weekday } from './lib.js';
 
 export const App = createContext(null);
@@ -28,6 +28,16 @@ export function Link({ to, children, ...rest }) {
   return (
     <a href={to} {...rest} onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); go(to); } }}>{children}</a>
   );
+}
+
+/** Если на странице что-то сломалось, показываем выход, а не белый экран. */
+export class Safe extends Component {
+  state = { broken: false };
+  static getDerivedStateFromError() { return { broken: true }; }
+  render() {
+    if (!this.state.broken) return this.props.children;
+    return <div className="note" role="alert"><p>Эта страница не открылась. Попробуйте обновить её или вернуться на главную.</p><p className="row"><a className="btn btn-primary" href="/?all=1">На главную</a></p></div>;
+  }
 }
 
 /** Кнопка, которая сама показывает ожидание и сообщает об ошибке. */

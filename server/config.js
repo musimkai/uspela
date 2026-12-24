@@ -9,6 +9,7 @@ export const config = {
   city: env.CITY || 'Москва',
   timezone: env.CITY_TIMEZONE || 'Europe/Moscow',
   trustProxy: env.TRUST_PROXY === '1',
+  cloudflare: env.RENDER === 'true', // Render стоит за Cloudflare: настоящий адрес посетителя в cf-connecting-ip
   // Вход без мессенджера. Только для разработки: пускает под любым именем.
   devLogin: env.DEV_LOGIN === '1',
   admins: list(env.ADMINS), // telegram:123,max:456 или telegram:@имя, если администратора ещё нет

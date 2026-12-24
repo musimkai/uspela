@@ -74,7 +74,7 @@ export function createDialog({ core, auth, log = console }) {
       case 'booking.cancel': await bookings.cancelByClient(userId, id); return { text: 'Запись отменена. Время предложим тем, кто ждёт.' };
       case 'booking.was': await bookings.wasThere(userId, id); return { text: 'Спасибо, отметку сняли. Отзыв можно оставить в «Моих записях».' };
       case 'booking.approve': await bookings.approve(userId, id); return { text: 'Запись подтверждена.' };
-      case 'booking.reject': await bookings.cancelByMaster(userId, id, { closeTime: false }); return { text: 'Заявка отклонена.' };
+      case 'booking.reject': await bookings.cancelByMaster(userId, id, { closeTime: false, pendingOnly: true }); return { text: 'Заявка отклонена.' };
       default: return { text: 'Эта кнопка больше не работает.' };
     }
   }

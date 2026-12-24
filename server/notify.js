@@ -25,12 +25,13 @@ export function createNotifier({ pool, clock, jobs, channels, sms, publicUrl, lo
   const offerSeen = async (c, offerId) => siteOnly
     || (await c.query(`SELECT 1 FROM messages WHERE offer_id = $1 AND (status = 'sent' OR read_at IS NOT NULL)`, [offerId])).rowCount > 0;
 
+  // Telegram и MAX не принимают сообщения длиннее 4000 знаков.
   async function notify(c, userId, kind, text, { buttons = [], urgent = false, expiresAt = null, offerId = null, aboutId = null } = {}) {
     const now = clock();
     await c.query(
       `INSERT INTO messages (user_id, kind, text, buttons, urgent, next_attempt_at, expires_at, offer_id, about_id, created_at)
        SELECT id, $2, $3, $4, $5, $6, $7, $8, $9, $6 FROM users WHERE id = $1 AND deleted_at IS NULL`,
-      [userId, kind, text, JSON.stringify(buttons), urgent, now, expiresAt, offerId, aboutId]);
+      [userId, kind, text.slice(0, 4000), JSON.stringify(buttons), urgent, now, expiresAt, offerId, aboutId]);
     await jobs.send(c, 'deliver', {}, null);
   }
 

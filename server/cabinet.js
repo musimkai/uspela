@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { DateTime } from 'luxon';
 import sharp from 'sharp';
 import { tx } from './db.js';
 import { fail } from './errors.js';
-import { breakOf } from './rules.js';
+import { MAX_SERVICES, TIMEZONES, breakOf } from './rules.js';
 import { addDays, dateOf, dayBounds, humanTime, isDate } from './time.js';
-import { fullName, knows, lockMaster } from './common.js';
+import { fullAddress, fullName, knows, lockMaster, oneLine, when } from './common.js';
 
 const MAX_PHOTOS = 20;
 const text = (v, max) => String(v ?? '').trim().slice(0, max);
 
-export function createCabinet({ pool, clock, waitlist, storage, catalog, config }) {
+const PHOTO_FORMATS = ['jpeg', 'png', 'webp', 'heif'];
+
+export function createCabinet({ pool, clock, notify, waitlist, storage, catalog, config }) {
+  let photoQueue = Promise.resolve(); // большие фото обрабатываем по одному, иначе не хватит памяти
   /** Ссылка через бота: клиентка попадает к мастеру внутри мессенджера, и бот сразу может ей писать. */
   const share = (id) => ({
     ...(config.telegram.token && config.telegram.username && { telegram: `https://t.me/${config.telegram.username}?start=m${id}` }),
@@ -41,8 +43,8 @@ export function createCabinet({ pool, clock, waitlist, storage, catalog, config 
   }
 
   async function saveProfile(userId, b) {
-    const first = text(b.firstName, 40) || fail('Напишите имя');
-    const last = text(b.lastName, 40) || fail('Напишите фамилию');
+    const first = oneLine(b.firstName, 40) || fail('Напишите имя');
+    const last = oneLine(b.lastName, 40) || fail('Напишите фамилию');
     await get(userId);
     await pool.query('UPDATE masters SET first_name = $2, last_name = $3, about = $4 WHERE user_id = $1', [userId, first, last, text(b.about, 600)]);
     return get(userId);
@@ -50,28 +52,42 @@ export function createCabinet({ pool, clock, waitlist, storage, catalog, config 
 
   async function savePlace(userId, b) {
     if (!['salon', 'home', 'visit'].includes(b.placeType)) fail('Выберите, где вы принимаете');
-    const city = text(b.city, 60) || fail('Напишите город');
-    const salon = b.placeType === 'salon' ? text(b.salon, 80) || fail('Напишите название салона') : '';
+    const city = oneLine(b.city, 60) || fail('Напишите город');
+    const salon = b.placeType === 'salon' ? oneLine(b.salon, 80) || fail('Напишите название салона') : '';
     const visit = b.placeType === 'visit';
-    const address = visit ? '' : text(b.address, 200) || fail('Напишите улицу и дом');
+    const address = visit ? '' : oneLine(b.address, 200) || fail('Напишите улицу и дом');
     let channel = text(b.channel, 100).replace(/^(https?:\/\/)?(t\.me|telegram\.me)\//i, '').replace(/^@/, '');
     if (channel && !/^[a-z0-9_]{4,32}$/i.test(channel)) fail('Проверьте имя телеграм-канала: латинские буквы, цифры и подчёркивание');
     const tz = text(b.timezone, 60) || config.timezone;
-    if (!DateTime.local().setZone(tz).isValid) fail('Выберите часовой пояс');
+    if (!TIMEZONES.includes(tz) && tz !== config.timezone) fail('Выберите часовой пояс');
     await get(userId);
-    const { rows: [m] } = await pool.query('SELECT timezone FROM masters WHERE user_id = $1', [userId]);
-    if (m.timezone !== tz) {
-      const { rowCount } = await pool.query('SELECT 1 FROM windows WHERE master_id = $1 AND ends_at > $2 LIMIT 1', [userId, clock()]);
+    await tx(pool, async (c) => {
+    const old = await lockMaster(c, userId);
+    if (old.timezone !== tz) {
+      const { rowCount } = await c.query('SELECT 1 FROM windows WHERE master_id = $1 AND ends_at > $2 LIMIT 1', [userId, clock()]);
       if (rowCount) fail('Чтобы сменить часовой пояс, сначала закройте все будущие окошки', 409);
     }
-    await pool.query(
-      `UPDATE masters SET place_type = $2, salon = $3, city = $4, address = $5, address_private = $6, directions = $7, channel = $8, timezone = $9 WHERE user_id = $1`,
-      [userId, b.placeType, salon, city, address, visit ? '' : text(b.addressPrivate, 200), visit ? '' : text(b.directions, 400), channel, tz]);
+    const { rows: [next] } = await c.query(
+      `UPDATE masters SET place_type = $2, salon = $3, city = $4, address = $5, address_private = $6, directions = $7, channel = $8, timezone = $9 WHERE user_id = $1 RETURNING *`,
+      [userId, b.placeType, salon, city, address, visit ? '' : oneLine(b.addressPrivate, 200), visit ? '' : text(b.directions, 400), channel, tz]);
+    // Записанные едут по адресу из прошлого сообщения, поэтому о перемене места пишем каждой.
+    const { rows: visits } = await c.query(
+      `SELECT * FROM bookings WHERE master_id = $1 AND client_id IS NOT NULL AND status IN ('booked', 'pending') AND starts_at > $2 ORDER BY starts_at`, [userId, clock()]);
+    if (visit) {
+      if (visits.some((v) => !v.client_address)) fail('Клиентки уже записаны по прежнему адресу. Перейти на выезд можно после этих визитов или их отмены', 409);
+      await waitlist.closeFor(c, next, { noAddress: true, why: 'теперь выезжает к клиенткам, и для записи нужен ваш адрес' });
+    } else if (old.place_type && fullAddress(old) !== fullAddress(next)) {
+      for (const v of visits.filter((x) => x.status === 'booked')) {
+        await notify(c, v.client_id, 'moved', `Мастер изменил адрес. Ваш визит ${when(v.starts_at, next)}, ${fullName(next)}, теперь здесь:\n${fullAddress(next)}`,
+          { urgent: true, buttons: [{ text: 'Мои записи', path: '/bookings' }] });
+      }
+    }
+    });
     return get(userId);
   }
 
   function serviceFields(b) {
-    const name = text(b.name, 80) || fail('Напишите название услуги');
+    const name = oneLine(b.name, 80) || fail('Напишите название услуги');
     const price = Number(b.price);
     const minutes = Number(b.minutes);
     if (!Number.isInteger(price) || price < 0 || price > 1_000_000) fail('Укажите цену в рублях');
@@ -88,6 +104,8 @@ export function createCabinet({ pool, clock, waitlist, storage, catalog, config 
           'UPDATE services SET category_id = $3, name = $4, price = $5, minutes = $6 WHERE id = $1 AND master_id = $2 AND active', [id, userId, ...f]);
         if (!rowCount) fail('Услуга не найдена', 404);
       } else {
+        const { rows: [n] } = await pool.query('SELECT count(*) AS n FROM services WHERE master_id = $1 AND active', [userId]);
+        if (n.n >= MAX_SERVICES) fail(`В прайсе может быть до ${MAX_SERVICES} услуг`);
         await pool.query('INSERT INTO services (master_id, category_id, name, price, minutes) VALUES ($1, $2, $3, $4, $5)', [userId, ...f]);
       }
     } catch (e) {
@@ -98,7 +116,12 @@ export function createCabinet({ pool, clock, waitlist, storage, catalog, config 
   }
   async function removeService(userId, id) {
     // Услуга остаётся в прошлых записях, поэтому не удаляем, а скрываем.
-    await pool.query('UPDATE services SET active = false WHERE id = $1 AND master_id = $2', [id, userId]);
+    await get(userId);
+    await tx(pool, async (c) => {
+      const master = await lockMaster(c, userId);
+      const { rowCount } = await c.query('UPDATE services SET active = false WHERE id = $1 AND master_id = $2 AND active', [id, userId]);
+      if (rowCount) await waitlist.closeFor(c, master, { serviceId: id, why: 'больше не делает эту услугу' });
+    });
     return get(userId);
   }
 
@@ -108,11 +131,14 @@ export function createCabinet({ pool, clock, waitlist, storage, catalog, config 
     if (n.n >= MAX_PHOTOS) fail(`Можно загрузить до ${MAX_PHOTOS} фото`);
     let large; let small;
     try {
-      const img = sharp(buffer, { limitInputPixels: 60_000_000 }).rotate();
-      [large, small] = await Promise.all([
-        img.clone().resize(1400, 1400, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer(),
-        img.clone().resize(480, 480, { fit: 'cover' }).webp({ quality: 75 }).toBuffer(),
-      ]);
+      const work = photoQueue.then(async () => {
+        const img = sharp(buffer, { limitInputPixels: 60_000_000 });
+        if (!PHOTO_FORMATS.includes((await img.metadata()).format)) throw new Error('не фото');
+        const big = await img.rotate().resize(1400, 1400, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
+        return [big, await sharp(big).resize(480, 480, { fit: 'cover' }).webp({ quality: 75 }).toBuffer()];
+      });
+      photoQueue = work.catch(() => {});
+      [large, small] = await work;
     } catch {
       fail('Не получилось открыть фото. Подойдут JPG, PNG или WebP');
     }

@@ -8,30 +8,46 @@ import { createAccount, renameInMessages } from './account.js';
 import { createAuth } from './auth.js';
 import { createAdmin, createCabinet } from './cabinet.js';
 import { createCatalog } from './catalog.js';
+import { oneLine } from './common.js';
 import { UserError, fail } from './errors.js';
+import { MAX_FEEDBACK_PER_DAY } from './rules.js';
 import { tx } from './db.js';
 import { createStorage } from './storage.js';
 import { dateOf } from './time.js';
 
 const TOPICS = { question: 'Вопрос', complaint: 'Жалоба', bug: 'Сообщение об ошибке', idea: 'Идея' };
+// Ошибки базы, которые означают «прислали не то»: не число, слишком большое, нет такой даты, запретный символ.
+const BAD_INPUT = ['22P02', '22P05', '22003', '22007', '22008', '22021'];
 const DIST = new URL('../web/dist', import.meta.url).pathname;
 
 export async function createApp({ core, config, logger = false }) {
   const { pool, clock, notify, waitlist, bookings } = core;
-  const app = Fastify({ logger, trustProxy: config.trustProxy, bodyLimit: 256 * 1024 });
+  const app = Fastify({ logger, trustProxy: config.trustProxy ? 1 : false, bodyLimit: 256 * 1024 });
   const auth = createAuth({ pool, clock, config, notify });
   const storage = createStorage(config, pool);
   const catalog = createCatalog({ pool, clock, storage });
-  const cabinet = createCabinet({ pool, clock, waitlist, storage, catalog, config });
+  const cabinet = createCabinet({ pool, clock, notify, waitlist, storage, catalog, config });
   const account = createAccount({ pool, clock, bookings, waitlist, storage });
   const admin = createAdmin({ pool, notify, waitlist });
   app.decorate('auth', auth);
+
+  // Адрес считаем по последнему прокси: начало X-Forwarded-For присылает сам посетитель и может подделать.
+  const ipOf = (req) => (config.cloudflare && req.headers['cf-connecting-ip']) || req.ip;
+  const photos = config.s3.publicUrl ? ` ${new URL(config.s3.publicUrl).origin}` : '';
+  const headers = {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Content-Security-Policy': `default-src 'self'; script-src 'self' https://st.max.ru; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${photos}; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org https://max.ru https://*.max.ru`,
+    ...(config.publicUrl?.startsWith('https://') && { 'Strict-Transport-Security': 'max-age=15552000' }),
+  };
+  app.addHook('onRequest', async (req, reply) => { reply.headers(headers); });
 
   app.setErrorHandler((e, req, reply) => {
     if (e instanceof UserError) return reply.code(e.statusCode).send({ error: e.message, ...e.extra });
     if (e.statusCode === 429) return reply.code(429).send({ error: 'Слишком много запросов. Подождите минуту' });
     if (e.code === 'FST_REQ_FILE_TOO_LARGE') return reply.code(413).send({ error: 'Фото больше 15 МБ. Выберите файл поменьше' });
     if (e.statusCode >= 400 && e.statusCode < 500) return reply.code(e.statusCode).send({ error: 'Проверьте данные и попробуйте ещё раз' });
+    if (BAD_INPUT.includes(e.code)) return reply.code(400).send({ error: 'Проверьте данные и попробуйте ещё раз' });
     req.log.error(e);
     if (!logger) console.error(e);
     return reply.code(500).send({ error: 'Что-то сломалось у нас. Попробуйте ещё раз' });
@@ -43,13 +59,19 @@ export async function createApp({ core, config, logger = false }) {
   app.get('/healthz', async () => { await pool.query('SELECT 1'); return { ok: true }; });
 
   await app.register(async (api) => {
-    await api.register(rateLimit, { max: 240, timeWindow: '1 minute' });
+    await api.register(rateLimit, { max: 240, timeWindow: '1 minute', keyGenerator: ipOf });
     api.decorateRequest('user', null);
     api.addHook('onRequest', async (req) => {
       req.token = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1];
       req.user = await auth.userByToken(req.token);
     });
+    api.addHook('preValidation', async (req) => {
+      if (req.method !== 'GET' && !req.isMultipart() && (typeof req.body !== 'object' || Array.isArray(req.body) || !req.body)) req.body = {};
+    });
     const slow = { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } };
+    // После входа считаем по человеку: за одним адресом мобильной сети сидят сотни людей.
+    const perUser = (max) => ({ config: { rateLimit: { max, timeWindow: '1 minute', hook: 'preHandler', keyGenerator: (req) => (req.user ? `u${req.user.id}` : ipOf(req)) } } });
+    const mine = perUser(15);
     const ok = async (p) => { await p; return { ok: true }; };
     const id = (req) => { const n = Number(req.params.id); return Number.isSafeInteger(n) && n > 0 ? n : fail('Не найдено', 404); };
 
@@ -90,7 +112,7 @@ export async function createApp({ core, config, logger = false }) {
       me.patch('/me', async ({ user: u, body: b = {} }) => {
         if (b.role !== undefined && !['client', 'master'].includes(b.role)) fail('Выберите роль');
         if (b.role && !u.consent_at && b.consent !== true) fail('Нужно согласие на обработку данных');
-        const name = b.name === undefined ? u.name : String(b.name).trim().slice(0, 80) || fail('Напишите имя');
+        const name = b.name === undefined ? u.name : oneLine(b.name, 80) || fail('Напишите имя');
         let phone = u.phone;
         if (b.phone !== undefined) {
           phone = String(b.phone).replace(/\D/g, '').replace(/^8(?=\d{10}$)/, '7');
@@ -101,9 +123,9 @@ export async function createApp({ core, config, logger = false }) {
         await renameInMessages(pool, u.id, u.name, name);
         return { ok: true };
       });
-      me.delete('/me', slow, async (req) => account.remove(req.user.id));
+      me.delete('/me', mine, async (req) => account.remove(req.user.id));
       me.post('/logout', async (req) => ok(auth.logout(req.token)));
-      me.post('/link', slow, async (req) => auth.requestLogin(req.body?.messenger, req.user.id));
+      me.post('/link', mine, async (req) => auth.requestLogin(req.body?.messenger, req.user.id));
 
       // Действия с персональными данными доступны только после согласия.
       const consent = { preHandler: async (req) => { if (!req.user.consent_at) fail('Сначала выберите роль и дайте согласие на обработку данных', 403); } };
@@ -121,7 +143,7 @@ export async function createApp({ core, config, logger = false }) {
            FROM bookings b JOIN masters m ON m.user_id = b.master_id WHERE b.client_id = $1 ORDER BY b.starts_at DESC LIMIT 100`, [user.id]);
         return rows;
       });
-      me.post('/bookings', { ...slow, ...consent }, async (req) => bookings.create(req.user.id, req.body || {}));
+      me.post('/bookings', { ...mine, ...consent }, async (req) => bookings.create(req.user.id, req.body || {}));
       me.post('/bookings/:id/cancel', async (req) => bookings.cancelByClient(req.user.id, id(req)));
       me.post('/bookings/:id/confirm', async (req) => bookings.confirmVisit(req.user.id, id(req)));
 
@@ -136,7 +158,7 @@ export async function createApp({ core, config, logger = false }) {
          FROM waitlist w JOIN waitlist_days d ON d.waitlist_id = w.id JOIN masters m ON m.user_id = w.master_id
          WHERE w.client_id = $1 AND w.status <> 'closed' AND d.date >= ($2::timestamptz AT TIME ZONE m.timezone)::date
          GROUP BY w.id, m.user_id ORDER BY min(d.date), w.id`, [user.id, clock()])).rows);
-      me.post('/waitlist', consent, async (req) => waitlist.join(req.user.id, req.body || {}));
+      me.post('/waitlist', { ...mine, ...consent }, async (req) => waitlist.join(req.user.id, req.body || {}));
       me.post('/waitlist/stay', async (req) => ok(waitlist.stay(req.user.id)));
       me.delete('/waitlist/:id', async (req) => ok(waitlist.leave(req.user.id, id(req), req.query.date ?? null)));
 
@@ -161,10 +183,12 @@ export async function createApp({ core, config, logger = false }) {
       });
 
       me.get('/feedback', async ({ user }) => (await pool.query('SELECT id, topic, text, status, reply, created_at FROM feedback WHERE user_id = $1 ORDER BY id DESC LIMIT 50', [user.id])).rows);
-      me.post('/feedback', { ...slow, ...consent }, async ({ user, body: b = {} }) => {
+      me.post('/feedback', { ...mine, ...consent }, async ({ user, body: b = {} }) => {
         if (!Object.hasOwn(TOPICS, b.topic || '')) fail('Выберите тему');
         const text = String(b.text || '').trim().slice(0, 3000) || fail('Напишите сообщение');
         return ok(tx(pool, async (c) => {
+          const { rows: [n] } = await c.query(`SELECT count(*) AS n FROM feedback WHERE user_id = $1 AND created_at > now() - interval '1 day'`, [user.id]);
+          if (n.n >= MAX_FEEDBACK_PER_DAY) fail('Сегодня от вас уже много обращений. Мы их прочитаем и ответим', 429);
           await c.query('INSERT INTO feedback (user_id, topic, text) VALUES ($1, $2, $3)', [user.id, b.topic, text]);
           // Администратора узнаём и по списку ADMINS: он мог ещё не заходить после назначения.
           const { rows } = await c.query(
@@ -196,7 +220,7 @@ export async function createApp({ core, config, logger = false }) {
         m.post('/services', async (req) => cabinet.saveService(req.user.id, req.body || {}));
         m.put('/services/:id', async (req) => cabinet.saveService(req.user.id, req.body || {}, id(req)));
         m.delete('/services/:id', async (req) => cabinet.removeService(req.user.id, id(req)));
-        m.post('/photos', async (req) => {
+        m.post('/photos', perUser(40), async (req) => {
           const file = await req.file();
           return cabinet.addPhoto(req.user.id, await (file || fail('Выберите фото')).toBuffer());
         });
@@ -208,7 +232,7 @@ export async function createApp({ core, config, logger = false }) {
         m.get('/bookings', async (req) => cabinet.bookingsList(req.user.id, req.query));
         m.post('/bookings', async (req) => bookings.createManual(req.user.id, req.body || {}));
         m.post('/bookings/:id/approve', async (req) => bookings.approve(req.user.id, id(req)));
-        m.post('/bookings/:id/cancel', async (req) => bookings.cancelByMaster(req.user.id, id(req), { closeTime: Boolean(req.body?.closeTime) }));
+        m.post('/bookings/:id/cancel', async (req) => bookings.cancelByMaster(req.user.id, id(req), { closeTime: Boolean(req.body?.closeTime), pendingOnly: req.body?.pendingOnly === true }));
         m.post('/bookings/:id/no-show', async (req) => bookings.markNoShow(req.user.id, id(req)));
         m.put('/rules', async (req) => { await bookings.setRules(req.user.id, req.body || {}); return cabinet.get(req.user.id); });
         m.get('/clients', async (req) => cabinet.blockedList(req.user.id));

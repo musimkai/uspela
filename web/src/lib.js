@@ -92,6 +92,21 @@ function decodePath(param) {
   } catch { return null; }
 }
 
+/** Уменьшаем фото до отправки: быстрее грузится, и снимки в любом формате, который открывает телефон, становятся JPG. */
+export async function smaller(file) {
+  try {
+    const img = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const k = Math.min(1, 2000 / Math.max(img.width, img.height));
+    const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // у прозрачных картинок фон белый, а не чёрный
+    g.drawImage(img, 0, 0, c.width, c.height);
+    img.close();
+    const blob = await new Promise((done) => c.toBlob(done, 'image/jpeg', 0.9));
+    return blob && (blob.size < file.size || !/jpeg|png|webp/.test(file.type)) ? new File([blob], 'photo.jpg', { type: 'image/jpeg' }) : file;
+  } catch { return file; } // сервер сам скажет, если это не фото
+}
+
 // ---------- текст ----------
 export const rub = (n) => `${Number(n).toLocaleString('ru-RU')} ₽`;
 export const plural = (n, one, few, many) => {
@@ -104,6 +119,8 @@ export const time = (d, tz) => fmt(d, tz, { hour: '2-digit', minute: '2-digit' }
 export const dayOf = (d, tz) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date(d));
 export const dayText = (iso, o = { weekday: 'short', day: 'numeric', month: 'long' }) => fmt(`${iso}T12:00:00Z`, 'UTC', o);
 export const moment = (d, tz) => `${dayText(dayOf(d, tz))} в\u00a0${time(d, tz)}`;
+export const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !Number.isNaN(Date.parse(`${s}T12:00:00Z`));
+export const localDay = (d) => dayOf(d);
 export const addDays = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 export const weekday = (iso) => (new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7; // 0 — понедельник
 export const PLACE = { salon: 'В салоне', home: 'Дома у мастера', visit: 'С выездом' };

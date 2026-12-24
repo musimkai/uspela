@@ -5,8 +5,13 @@ import { lockMaster } from './common.js';
 export const GONE = 'Профиль удалён';
 
 /** Имя человека внутри чужих сообщений. */
-export const renameInMessages = (c, userId, from, to) => c.query(
-  'UPDATE messages SET text = replace(text, $2, $3) WHERE about_id = $1 AND $2 <> $3', [userId, from, to]);
+const LETTER = '[A-Za-zА-Яа-яЁё0-9_]';
+export const renameInMessages = async (c, userId, from, to) => {
+  if (!from || from === to) return;
+  // Только целое слово: иначе у человека с именем «А» менялась бы каждая буква «А».
+  const whole = `(?<!${LETTER})${from.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?!${LETTER})`;
+  await c.query(`UPDATE messages SET text = regexp_replace(text, $2, $3, 'g') WHERE about_id = $1`, [userId, whole, to.replace(/\\/g, '\\\\')]);
+};
 
 /**
  * Удаление профиля. Будущие записи отменяются как обычно, с сообщениями второй стороне,

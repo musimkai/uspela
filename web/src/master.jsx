@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { addDays, api, copy, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, time, useLoad, waitText, weekday } from './lib.js';
+import { addDays, api, copy, dayOf, dayText, duration, go, moment, plural, relativeDay, rub, smaller, time, useLoad, waitText, weekday } from './lib.js';
 import { Sign } from './art.jsx';
 import { Button, Calendar, Choice, Empty, Field, Link, Sheet, State, TimeField, Title, useApp } from './ui.jsx';
 
@@ -67,7 +67,7 @@ function ServicesEditor({ m, onSaved }) {
     const files = [...e.target.files];
     e.target.value = '';
     setUploading(true);
-    try { for (const f of files) onSaved(await api('/master/photos', { method: 'POST', file: f })); } catch (err) { toast(err.message, 'bad'); }
+    try { for (const f of files) onSaved(await api('/master/photos', { method: 'POST', file: await smaller(f) })); } catch (err) { toast(err.message, 'bad'); }
     setUploading(false);
   };
   return (
@@ -127,7 +127,7 @@ function WindowsEditor({ m, onSaved }) {
       <h2>Заполнить сразу</h2>
       <div className="week" role="group" aria-label="Рабочие дни">{WEEK.map((w, i) => <button type="button" key={w} aria-pressed={week.includes(i)} onClick={() => setWeek(week.includes(i) ? week.filter((x) => x !== i) : [...week, i])}>{w}</button>)}</div>
       <Intervals list={hours} onChange={setHours} />
-      <Field label="До какого дня"><input type="date" min={m.today} max={max} value={until} onChange={(e) => e.target.value && setUntil(e.target.value)} /></Field>
+      <Field label="До какого дня"><input type="date" min={m.today} max={max} value={until} onChange={(e) => e.target.value && setUntil(e.target.value > max ? max : e.target.value < m.today ? m.today : e.target.value)} /></Field>
       <Button disabled={!week.length || !hours.length} onClick={fill}>Выложить окошки</Button>
       <p className="muted">Все дни до этой даты заполнятся заново. Если какие-то записи окажутся вне рабочего времени, спросим, что с ними делать.</p>
       <h2>Поправить один день</h2>
@@ -294,7 +294,7 @@ export function MasterBookings() {
                           <p className="muted">{[KIND[b.source], b.client_confirmed_at && 'подтвердила визит', b.blocked && 'новые записи закрыты', b.status === 'no_show' && 'не пришла', b.no_show_disputed_at && 'пишет, что была на визите'].filter(Boolean).join(', ')}</p>
                           {b.status === 'booked' && !started && b.client_id && b.reminded_at && !b.client_confirmed_at && <p className="badge">Не подтвердила визит</p>}
                           <div className="row">
-                            {b.status === 'pending' && !started && <><Button onClick={() => act(b, 'approve')}>Подтвердить</Button><Button kind="quiet" onClick={() => act(b, 'cancel', { closeTime: false })}>Отказать</Button></>}
+                            {b.status === 'pending' && !started && <><Button onClick={() => act(b, 'approve')}>Подтвердить</Button><Button kind="quiet" onClick={() => act(b, 'cancel', { closeTime: false, pendingOnly: true })}>Отказать</Button></>}
                             {b.status === 'booked' && !started && <Button kind="text" onClick={() => setCancel(b)}>Отменить</Button>}
                             {started && ['booked', 'done'].includes(b.status) && !b.no_show_disputed_at && Date.now() - Date.parse(b.ends_at) < 864e5 && <Button kind="quiet" onClick={async () => { await act(b, 'no-show'); toast('Отметили неявку'); }}>Не пришла</Button>}
                           </div>

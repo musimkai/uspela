@@ -1,10 +1,10 @@
 import { tx } from './db.js';
 import { fail } from './errors.js';
 import { HOUR, MIN, addDays, at, dateOf, dayBounds, isDate, plusMin } from './time.js';
-import { NO_SHOW_MARK_HOURS, TRUST_DAYS, BREAKS, LEADS, isLateCancel, pendingUntil } from './rules.js';
+import { NO_SHOW_MARK_HOURS, MAX_NEW_PER_DAY, TRUST_DAYS, BREAKS, LEADS, isLateCancel, pendingUntil } from './rules.js';
 import { loadRanges, startsFor, subtract } from './slots.js';
 import {
-  BLOCKED_TEXT, askMaster, clientIsBusy, covered, dayLabel, fullAddress, fullName, isBlocked, knows, lockClient, lockMaster, needsApproval, overLimit, pickServices, rub, saveBookingServices, when,
+  BLOCKED_TEXT, askMaster, clientIsBusy, covered, dayLabel, fullAddress, fullName, isBlocked, knows, lockClient, lockMaster, needsApproval, oneLine, overLimit, pickServices, rub, saveBookingServices, when,
 } from './common.js';
 
 const clean = (s, max) => String(s ?? '').trim().slice(0, max);
@@ -15,11 +15,11 @@ const parseStart = (s) => {
 
 export function createBookings({ pool, clock, notify, waitlist }) {
   /** Ошибка ограничения EXCLUDE означает, что кто-то успел раньше. */
-  const guarded = async (fn) => {
+  const guarded = async (fn, taken = 'Это время только что заняли. Выберите другое') => {
     try {
       return await tx(pool, fn);
     } catch (e) {
-      if (e.code === '23P01' && e.constraint === 'bookings_no_overlap') fail('Это время только что заняли. Выберите другое', 409);
+      if (e.code === '23P01' && e.constraint === 'bookings_no_overlap') fail(taken, 409);
       throw e;
     }
   };
@@ -57,15 +57,15 @@ export function createBookings({ pool, clock, notify, waitlist }) {
     let old = null;
     let masterId = Number(body.masterId);
     let serviceIds = body.serviceIds;
-    let clientAddress = clean(body.clientAddress, 300);
+    let clientAddress = oneLine(body.clientAddress, 300);
     if (body.replacesId) {
-      const { rows: [ref] } = await c.query('SELECT master_id FROM bookings WHERE id = $1 AND client_id = $2', [body.replacesId, userId]);
+      const { rows: [ref] } = await c.query('SELECT master_id FROM bookings WHERE id = $1 AND client_id = $2', [Number(body.replacesId), userId]);
       if (!ref) fail('Запись не найдена', 404);
       masterId = ref.master_id;
     }
     const master = await lockMaster(c, masterId);
     if (body.replacesId) {
-      old = (await load(c, body.replacesId)).booking;
+      old = (await load(c, Number(body.replacesId))).booking;
       if (old.status !== 'booked' || old.starts_at <= now) fail('Эту запись уже нельзя перенести', 409);
       const waiting = await c.query(`SELECT 1 FROM bookings WHERE replaces_id = $1 AND status = 'pending'`, [old.id]);
       if (waiting.rowCount) fail('Перенос уже ждёт ответа мастера', 409);
@@ -83,6 +83,9 @@ export function createBookings({ pool, clock, notify, waitlist }) {
     await lockClient(c, userId);
     const limit = await overLimit(c, userId, masterId, now, old?.id);
     if (limit) fail(limit, 409);
+    // Иначе можно записываться и отменять без конца, и мастеру каждый раз приходят сообщения.
+    const { rows: [day] } = await c.query(`SELECT count(*) AS n FROM bookings WHERE client_id = $1 AND created_at > $2::timestamptz - interval '1 day'`, [userId, now]);
+    if (day.n >= MAX_NEW_PER_DAY) fail('Слишком много записей за сутки. Попробуйте завтра', 429);
     const pending = await needsApproval(c, userId, now);
     const starts = await startsFor(c, master, dayBounds(dateOf(start, master.timezone), master.timezone), services.minutes, now, [!pending && old?.id]);
     if (!starts.some((s) => +s === +start)) {
@@ -149,11 +152,12 @@ export function createBookings({ pool, clock, notify, waitlist }) {
   }
 
   /** closeTime: время закрывается (мастер занята), иначе оно уходит очереди. */
-  const cancelByMaster = (masterId, id, { closeTime }) => guarded(async (c) => {
+  const cancelByMaster = (masterId, id, { closeTime, pendingOnly = false }) => guarded(async (c) => {
     const { booking: b, master } = await load(c, id);
     if (b.master_id !== masterId) fail('Запись не найдена', 404);
     if (b.status === 'cancelled') return { ok: true };
     if (!['booked', 'pending'].includes(b.status) || b.starts_at <= clock()) fail('Эту запись уже нельзя отменить', 409);
+    if (pendingOnly && b.status !== 'pending') fail('Эта запись уже подтверждена. Отменить её можно в кабинете', 409);
     await dropByMaster(c, master, b);
     if (closeTime) await cutWindows(c, masterId, b.starts_at, b.ends_at);
     else await waitlist.release(c, master, b.starts_at, b.ends_at, { freedBy: b.client_id });
@@ -200,15 +204,15 @@ export function createBookings({ pool, clock, notify, waitlist }) {
     const master = await lockMaster(c, masterId);
     const start = parseStart(body.startsAt);
     if (start <= clock()) fail('Выберите время в будущем');
-    const name = clean(body.name, 80) || fail('Напишите имя клиентки');
+    const name = oneLine(body.name, 80) || fail('Напишите имя клиентки');
     const services = await pickServices(c, masterId, body.serviceIds);
     const { rows: [b] } = await c.query(
       `INSERT INTO bookings (master_id, manual_name, manual_phone, comment, starts_at, ends_at, total, status, source, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, 'booked', 'manual', $8) RETURNING id`,
-      [masterId, name, clean(body.phone, 30), clean(body.comment, 500), start, plusMin(start, services.minutes), services.total, clock()]);
+      [masterId, name, oneLine(body.phone, 30), clean(body.comment, 500), start, plusMin(start, services.minutes), services.total, clock()]);
     await saveBookingServices(c, b.id, services);
     return { id: b.id, label: `${dayLabel(start, master.timezone)}` };
-  });
+  }, 'На это время уже есть запись, или бот сейчас предлагает его листу ожидания. Выберите другое');
 
   const markNoShow = (masterId, id) => guarded(async (c) => {
     const { booking: b, master } = await load(c, id);
@@ -263,7 +267,9 @@ export function createBookings({ pool, clock, notify, waitlist }) {
     const before = await waitlist.whoFits(c, master, dates);
     const plan = [];
     for (const d of dates) {
-      const list = (days[d] || []).map(([a, b]) => {
+      const given = days[d] ?? [];
+      if (!Array.isArray(given) || given.length > 10 || given.some((x) => !Array.isArray(x) || x.length !== 2)) fail('Проверьте время: в одном дне может быть до 10 окошек');
+      const list = given.map(([a, b]) => {
         if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(a) || !/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/.test(b) || a >= b) fail('Конец окошка должен быть позже начала');
         return [a, b];
       }).sort((x, y) => (x[0] < y[0] ? -1 : 1));
@@ -323,7 +329,7 @@ export function createBookings({ pool, clock, notify, waitlist }) {
     if (!blocked) await c.query('DELETE FROM blocks WHERE master_id = $1 AND client_id = $2', [masterId, clientId]);
     else {
       await c.query('INSERT INTO blocks VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [masterId, clientId, clock()]);
-      await waitlist.closeFor(c, master, clientId);
+      await waitlist.closeFor(c, master, { clientId });
     }
     return { ok: true };
   });
