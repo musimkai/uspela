@@ -102,33 +102,44 @@ export function OpenWindows() {
   );
 }
 
-const DAYS_FIRST = 3;
+/** Что значит цвет дня. Подпись стоит рядом с днями всегда, чтобы не угадывать. */
+const Legend = () => <p className="legend"><span><i className="free" />свободно</span><span><i className="full" />занято</span><span><i className="off" />выходной</span><span><i className="on" />выбрано</span></p>;
+const dayMark = (days, d) => {
+  const s = days?.[d];
+  if (!s) return { className: 'off', note: 'выходной' };
+  return s.state === 'free' ? { className: 'free', note: `свободно вариантов: ${s.count}` } : { className: 'full', note: 'всё занято' };
+};
+
 function MasterWindows({ m }) {
   const [service, setService] = useState(m.services[0].id);
-  const [all, setAll] = useState(false);
+  const [picked, setPicked] = useState(null);
   const load = useLoad(`/masters/${m.id}/windows?service=${service}`);
+  const states = useLoad(`/masters/${m.id}/days?services=${service}`);
   const s = m.services.find((x) => x.id === service);
   const page = `/m/${m.id}?services=${service}`;
   return (
     <>
-      {m.services.length > 1 && <Choice label="Услуга" wrap value={service} onChange={(v) => { setService(v); setAll(false); }} options={m.services.map((x) => [x.id, x.name])} />}
+      {m.services.length > 1 && <Choice label="Услуга" wrap value={service} onChange={(v) => { setService(v); setPicked(null); }} options={m.services.map((x) => [x.id, x.name])} />}
       <p>{m.services.length === 1 && `${s.name}, `}{duration(s.minutes)}, <b>{rub(s.price)}</b></p>
       <State load={load}>
-        {({ days, today, timezone }) => (
-          <>
-            {!days.length && <p className="muted">Это время только что заняли. Выберите другую услугу.</p>}
-            {(all ? days : days.slice(0, DAYS_FIRST)).map((d) => (
-              <section key={d.date} className="fold-day">
-                <h3>{fullDay(d.date, today)}</h3>
+        {({ days, today, timezone }) => {
+          const date = picked || days[0]?.date || today;
+          const starts = days.find((d) => d.date === date)?.starts;
+          const mark = (d) => dayMark(states.data, d);
+          return (
+            <div className={`day-pick ${load.stale ? 'stale' : ''}`} inert={load.stale}>
+              <Legend />
+              <DayStrip today={today} date={date} days={states.data} mark={mark} onPick={setPicked} />
+              <h3>{fullDay(date, today)}</h3>
+              {starts ? (
                 <div className="panes">
-                  {d.starts.slice(0, 7).map((t) => <Link key={t} className="pane" to={`${page}&date=${d.date}&at=${encodeURIComponent(t)}`}>{time(t, timezone)}</Link>)}
-                  {d.starts.length > 7 && <Link className="pane more" to={`${page}&date=${d.date}`} aria-label={`Ещё ${d.starts.length - 7}`}>+{d.starts.length - 7}</Link>}
+                  {starts.slice(0, 11).map((t) => <Link key={t} className="pane" to={`${page}&date=${date}&at=${encodeURIComponent(t)}`}>{time(t, timezone)}</Link>)}
+                  {starts.length > 11 && <Link className="pane more" to={`${page}&date=${date}`} aria-label={`Ещё ${starts.length - 11}`}>+{starts.length - 11}</Link>}
                 </div>
-              </section>
-            ))}
-            {!all && days.length > DAYS_FIRST && <Button kind="quiet" onClick={() => setAll(true)}>Показать ещё {days.length - DAYS_FIRST} {plural(days.length - DAYS_FIRST, 'день', 'дня', 'дней')}</Button>}
-          </>
-        )}
+              ) : states.data && (mark(date).className === 'off' ? <p>В этот день мастер не работает.</p> : <p>В этот день всё занято. <Link to={`${page}&date=${date}`}>Открыть день и встать в лист ожидания</Link></p>)}
+            </div>
+          );
+        }}
       </State>
       <Link to={`/m/${m.id}`}>Работы и прайс мастера</Link>
     </>
@@ -151,7 +162,7 @@ function DayStrip({ today, date, days, mark, onPick }) {
         const m = days ? mark(d) : { className: '', note: '' };
         return (
           <button key={d} type="button" className={m.className} aria-pressed={d === date} aria-label={`${dayText(d)}${m.note ? `, ${m.note}` : ''}`} onClick={() => onPick(d)}>
-            <span>{dayText(d, { weekday: 'short' })}</span><b>{Number(d.slice(8))}</b><small>{{ free: 'есть', full: 'занято' }[m.className] || '–'}</small>
+            <span>{dayText(d, { weekday: 'short' })}</span><b>{Number(d.slice(8))}</b><small>{{ free: 'свободно', full: 'занято', off: 'выходной' }[m.className] || '\u00a0'}</small>
           </button>
         );
       })}
@@ -176,19 +187,11 @@ function TimePicker({ masterId, tz, today, services, booking, date, setDate, sta
     setDate(first);
     if (first > addDays(today, 13)) setMonth(true);
   }, [days.data, date]);
-  const mark = (d) => {
-    const s = days.data?.[d];
-    if (!s) return { className: 'off', note: 'выходной' };
-    return s.state === 'free' ? { className: 'free', note: `свободно вариантов: ${s.count}` } : { className: 'full', note: 'всё занято' };
-  };
+  const mark = (d) => dayMark(days.data, d);
   return (
     <>
-      {month ? (
-        <>
-          <Calendar today={today} max={max} value={date} mark={mark} onPick={pick} />
-          <p className="legend"><i className="free" />есть окошки<i className="full" />всё занято<i className="off" />выходной</p>
-        </>
-      ) : <DayStrip today={today} date={date} days={days.data} mark={mark} onPick={pick} />}
+      <Legend />
+      {month ? <Calendar today={today} max={max} value={date} mark={mark} onPick={pick} /> : <DayStrip today={today} date={date} days={days.data} mark={mark} onPick={pick} />}
       <button type="button" className="link" onClick={() => setMonth(!month)}>{month ? 'Ближайшие две недели' : 'Весь календарь'}</button>
       {days.data && !Object.values(days.data).some((s) => s.state === 'free') && <p className="note">{Object.keys(days.data).length ? 'Свободного времени пока нет. Выберите день и встаньте в лист ожидания.' : 'Мастер пока не выложил рабочие дни.'}</p>}
       {days.error && <p className="error">{days.error.message}</p>}

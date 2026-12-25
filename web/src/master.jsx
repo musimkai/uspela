@@ -144,7 +144,7 @@ function WindowsEditor({ m, onSaved }) {
         {(days) => (
           <>
             <Calendar today={m.today} max={max} value={day} mark={(d) => (days[d] ? { className: 'free', note: days[d].map((x) => x.join('–')).join(', ') } : { className: 'off open', note: 'выходной' })} onPick={(d) => { setDay(d); setDraft(days[d] || []); }} />
-            <p className="legend"><i className="free" />рабочий день<i className="off" />выходной</p>
+            <p className="legend"><span><i className="free" />рабочий день</span><span><i className="off" />выходной</span></p>
           </>
         )}
       </State>
